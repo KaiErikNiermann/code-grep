@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Lint, type-check, complexity-gate and test before anything leaves this machine.
+# Install with:  git config core.hooksPath .githooks
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+echo "[pre-push] ruff check"
+poetry run ruff check src tests
+
+echo "[pre-push] ruff format --check"
+poetry run ruff format --check src tests
+
+echo "[pre-push] pyright (strict)"
+poetry run pyright
+
+echo "[pre-push] xenon (cyclomatic complexity)"
+poetry run xenon --max-absolute B --max-modules B --max-average A src/codegrep
+
+echo "[pre-push] poetry check --lock"
+poetry check --lock
+
+echo "[pre-push] pytest"
+poetry run pytest
+
+echo "[pre-push] ok"

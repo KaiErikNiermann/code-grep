@@ -1,0 +1,188 @@
+"""Search, symbol annotation, and the ast-grep bridge."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from codegrep import astgrep, search
+from codegrep.models import SymbolKind
+from codegrep.search import SearchOptions
+
+
+def _need(flag: bool, name: str) -> None:
+    if not flag:
+        pytest.skip(f"{name} not installed")
+
+
+class TestOutlineParsing:
+    def test_converts_zero_indexed_json_to_one_indexed_lines(
+        self, py_file: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = astgrep.outline_of(str(py_file))
+        assert o is not None
+        (greeter,) = [s for s in o.symbols if s.name == "Greeter"]
+        src = py_file.read_text().splitlines()
+        # The reported start line must actually be the `class Greeter` line.
+        assert src[greeter.span.start - 1].startswith("class Greeter")
+
+    def test_name_column_points_at_the_identifier(self, py_file: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = astgrep.outline_of(str(py_file))
+        assert o is not None
+        (fn,) = [s for s in o.flat() if s.name == "free_function"]
+        line = py_file.read_text().splitlines()[fn.span.start - 1]
+        # This is what makes the emitted position usable as an LSP coordinate.
+        assert line[fn.name_column - 1 :].startswith("free_function")
+
+    def test_normalises_language_specific_kinds(self, rs_file: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = astgrep.outline_of(str(rs_file))
+        assert o is not None
+        kinds = {s.name: s.kind for s in o.flat()}
+        assert kinds["Point"] is SymbolKind.CLASS  # Rust `struct` -> CLASS
+        assert kinds["Shape"] is SymbolKind.TYPE  # Rust `enum`  -> TYPE
+        assert kinds["area"] is SymbolKind.FUNCTION
+
+    def test_members_are_nested_for_a_single_file(self, py_file: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = astgrep.outline_of(str(py_file))
+        assert o is not None
+        (greeter,) = [s for s in o.symbols if s.name == "Greeter"]
+        assert {m.name for m in greeter.members} >= {"greet", "shout"}
+
+
+class TestFind:
+    def test_annotates_hits_with_the_enclosing_definition(
+        self, tree: Path, has_rg: bool, has_ast_grep: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        _need(has_ast_grep, "ast-grep")
+        hits = search.find("joined", (str(tree),), SearchOptions())
+        assert hits
+        assert all(h.enclosing is not None and h.enclosing.name == "greet" for h in hits)
+
+    def test_lang_filter_excludes_other_file_types(self, tree: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        # `free_function` appears in prose in notes.md as well as in the Python.
+        everywhere = search.find("free_function", (str(tree),), SearchOptions(), annotated=False)
+        assert any(h.file.endswith(".md") for h in everywhere)
+        python_only = search.find(
+            "free_function", (str(tree),), SearchOptions(lang="python"), annotated=False
+        )
+        assert python_only
+        assert not any(h.file.endswith(".md") for h in python_only)
+
+    def test_column_is_the_match_offset_not_the_line_start(self, tree: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        (hit,) = search.find(
+            "CONST", (str(tree / "pkg" / "a.py"),), SearchOptions(), annotated=False
+        )
+        assert hit.column == 1
+        indented = search.find(
+            "joined", (str(tree / "pkg" / "a.py"),), SearchOptions(), annotated=False
+        )
+        assert all(h.column > 1 for h in indented)
+
+    def test_fixed_string_does_not_interpret_regex_metacharacters(
+        self, tmp_path: Path, has_rg: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        f = tmp_path / "a.py"
+        f.write_text("axb = 1\nc = 'a.b'\n")
+        assert len(search.find("a.b", (str(f),), SearchOptions(), annotated=False)) == 2
+        assert (
+            len(search.find("a.b", (str(f),), SearchOptions(fixed_string=True), annotated=False))
+            == 1
+        )
+
+    def test_no_match_returns_empty_not_an_error(self, tree: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        assert search.find("zzz_nothing_here", (str(tree),), SearchOptions()) == ()
+
+    def test_unparseable_files_come_back_unannotated(
+        self, tree: Path, has_rg: bool, has_ast_grep: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        _need(has_ast_grep, "ast-grep")
+        hits = search.find("mentioned", (str(tree),), SearchOptions())
+        assert hits and all(h.enclosing is None for h in hits)
+
+
+class TestAstPattern:
+    def test_structural_pattern_ignores_textual_lookalikes(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "a.py"
+        f.write_text(
+            "conn.execute('select 1')\n"
+            "# conn.execute('in a comment')\n"
+            "note = 'conn.execute in a string'\n"
+        )
+        hits = astgrep.search("conn.execute($$$)", (str(f),), lang="python")
+        # Text search would return 3; the AST knows only one is a real call.
+        assert len(hits) == 1
+        assert hits[0].line == 1
+
+    def test_multiline_match_text_is_collapsed_to_one_line(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "a.py"
+        f.write_text("foo(\n    1,\n    2,\n)\n")
+        (hit,) = astgrep.search("foo($$$)", (str(f),), lang="python")
+        assert "\n" not in hit.text
+        assert hit.text.endswith("...")
+
+
+class TestLanguageDetection:
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("a.py", "python"),
+            ("a.rs", "rust"),
+            ("a.tsx", "tsx"),
+            # OCaml has no ast-grep grammar, so it must NOT be inferred here.
+            ("a.mli", None),
+            ("a.hs", "haskell"),
+            ("a.zzz", None),
+        ],
+    )
+    def test_extension_mapping(self, name: str, expected: str | None) -> None:
+        assert astgrep.language_for(Path(name)) == expected
+
+
+class TestFailLoud:
+    """A typo'd path and an unsupported language must not look like 'no results'."""
+
+    def test_missing_path_raises_rather_than_returning_empty(self) -> None:
+        # ast-grep prints to stderr but exits 0 here, so without an explicit
+        # check this silently reads as a clean empty result.
+        with pytest.raises(astgrep.PathNotFoundError, match="no such path"):
+            astgrep.outline(("definitely/not/here",))
+
+    def test_unsupported_language_names_the_limitation(self, tmp_path: Path) -> None:
+        with pytest.raises(astgrep.UnsupportedLanguageError, match="no ocaml grammar"):
+            astgrep.outline((str(tmp_path),), lang="ocaml")
+
+    def test_ocaml_is_not_inferred_from_extension(self) -> None:
+        # ast-grep 0.45 has no OCaml grammar; inferring it would only produce a
+        # confusing binary-level error downstream.
+        assert astgrep.language_for(Path("a.ml")) is None
+        assert astgrep.language_for(Path("a.mli")) is None
+
+    def test_outline_of_degrades_to_none_instead_of_raising(self) -> None:
+        # `cg find` annotation must never fail a search over an unparseable file.
+        assert astgrep.outline_of("definitely/not/here.py") is None
+
+    def test_ocaml_text_search_still_filters_by_extension(
+        self, tmp_path: Path, has_rg: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        (tmp_path / "a.ml").write_text("let pp_x = 1\n")
+        (tmp_path / "b.py").write_text("pp_x = 1\n")
+        hits = search.find("pp_x", (str(tmp_path),), SearchOptions(lang="ocaml"), annotated=False)
+        assert [Path(h.file).name for h in hits] == ["a.ml"]

@@ -1,0 +1,319 @@
+r"""`cg` -- structure-aware code reading.
+
+Subcommands map one-to-one onto the four shapes that dominate the session logs:
+
+  outline  replaces the hand-rolled `grep -n '^def \|^class '` family
+  show     replaces `sed -n 'A,Bp' file` (74% of all sed calls) with a node-bounded read
+  find     replaces `grep -rn --include=*.py` and adds the enclosing definition
+  ast      exposes ast-grep patterns behind a stable, discoverable flag set
+  errors   replaces `... 2>&1 | grep '^error'` with real per-toolchain parsers
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.logging import RichHandler
+
+from codegrep import astgrep, render, search
+from codegrep.astgrep import (
+    AstGrepUnavailableError,
+    PathNotFoundError,
+    UnsupportedLanguageError,
+)
+from codegrep.diagnostics import PARSERS, parse_all
+from codegrep.models import Diagnostic, SymbolKind
+from codegrep.search import RipgrepUnavailableError, SearchOptions
+from codegrep.show import TargetError, parse_target, resolve
+
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="Structure-aware code reading: outline, node-bounded reads, symbol-annotated search.",
+    rich_markup_mode="rich",
+    # A missing path or an unsupported language is a user error, not a crash.
+    # Typer's pretty traceback would bury the actionable message in a frame dump.
+    pretty_exceptions_enable=False,
+)
+
+# soft_wrap keeps long source lines on one line when stdout is a pipe. rich
+# otherwise hard-wraps at 80 columns, which corrupts `file:line:col` locations
+# and costs tokens in an agent transcript for no benefit.
+console = Console(soft_wrap=True)
+err_console = Console(stderr=True, soft_wrap=True)
+log = logging.getLogger("codegrep")
+
+
+def _setup_logging(verbose: bool) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.WARNING,
+        format="%(message)s",
+        datefmt="[%X]",
+        handlers=[RichHandler(console=err_console, rich_tracebacks=True, show_path=False)],
+    )
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            console.print(version("code-grep"))
+        except PackageNotFoundError:
+            console.print("0.1.0 (source)")
+        raise typer.Exit
+
+
+@app.callback()
+def main(
+    _version: Annotated[
+        bool,
+        typer.Option(
+            "--version", callback=_version_callback, is_eager=True, help="Show version and exit."
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Debug logging to stderr.")
+    ] = False,
+) -> None:
+    _setup_logging(verbose)
+
+
+@app.command("outline")
+def outline_cmd(
+    paths: Annotated[list[str], typer.Argument(help="Files or directories to outline.")],
+    lang: Annotated[
+        str | None, typer.Option("--lang", "-l", help="Force a language instead of inferring it.")
+    ] = None,
+    kind: Annotated[
+        list[SymbolKind] | None,
+        typer.Option("--kind", "-k", help="Keep only these symbol kinds (repeatable)."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Table of contents for a file (with members) or a directory (top level only).
+
+    Start here instead of reading a file top to bottom -- then `cg show FILE@name`
+    the one definition you actually need.
+    """
+    outlines = astgrep.outline(tuple(paths), lang=lang)
+    if kind:
+        wanted = set(kind)
+        outlines = tuple(
+            type(o)(
+                file=o.file,
+                language=o.language,
+                symbols=tuple(s for s in o.symbols if s.kind in wanted),
+            )
+            for o in outlines
+        )
+    if as_json:
+        render.dump_json(list(outlines), console)
+        return
+    render.render_outline(outlines, console)
+
+
+@app.command("show")
+def show_cmd(
+    target: Annotated[str, typer.Argument(help="FILE, FILE:LINE, or FILE@SYMBOL.")],
+    context: Annotated[
+        int, typer.Option("--context", "-C", help="Extra lines around the node.")
+    ] = 0,
+    window: Annotated[
+        int,
+        typer.Option(
+            "--window", "-w", help="Fallback window when no definition encloses the line."
+        ),
+    ] = 40,
+    numbers: Annotated[
+        bool, typer.Option("--numbers/--no-numbers", help="Show line numbers.")
+    ] = True,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Print the definition enclosing a location, not a guessed line window.
+
+    `cg show api.py:88` prints the whole function containing line 88 -- exactly,
+    from its first line to its last. `cg show api.py@Handler.serve` goes straight
+    to a named definition without needing a line number at all.
+    """
+    exc = resolve(parse_target(target), context=context, window=window)
+    if as_json:
+        render.dump_json(exc, console)
+        return
+    render.render_excerpt(exc, console, numbers=numbers)
+
+
+@app.command("find")
+def find_cmd(
+    pattern: Annotated[str, typer.Argument(help="Regex (or literal with --fixed).")],
+    paths: Annotated[list[str] | None, typer.Argument(help="Paths to search (default: .).")] = None,
+    lang: Annotated[
+        str | None, typer.Option("--lang", "-l", help="Restrict to one language's files.")
+    ] = None,
+    glob: Annotated[
+        list[str] | None, typer.Option("--glob", "-g", help="Extra ripgrep glob (repeatable).")
+    ] = None,
+    ignore_case: Annotated[
+        bool, typer.Option("--ignore-case", "-i", help="Case-insensitive.")
+    ] = False,
+    fixed: Annotated[
+        bool, typer.Option("--fixed", "-F", help="Literal string, not a regex.")
+    ] = False,
+    word: Annotated[bool, typer.Option("--word", "-W", help="Match whole words only.")] = False,
+    max_count: Annotated[
+        int | None, typer.Option("--max-count", "-m", help="Cap matches per file.")
+    ] = None,
+    hidden: Annotated[bool, typer.Option("--hidden", help="Search hidden files too.")] = False,
+    bare: Annotated[bool, typer.Option("--bare", help="Skip symbol annotation (faster).")] = False,
+    quiet: Annotated[
+        bool, typer.Option("--quiet", "-q", help="Locations only, no matched text.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Text search whose results say which definition each match is inside.
+
+    The annotation is the point: `grep -n` gives a line number that then costs a
+    second read to place. Here every hit already names its enclosing function,
+    and its `line:col` is a valid LSP position.
+    """
+    opts = SearchOptions(
+        ignore_case=ignore_case,
+        fixed_string=fixed,
+        word=word,
+        lang=lang,
+        globs=tuple(glob or ()),
+        max_count=max_count,
+        hidden=hidden,
+    )
+    hits = search.find(pattern, tuple(paths or ()), opts, annotated=not bare)
+    if as_json:
+        render.dump_json(list(hits), console)
+        return
+    render.render_hits(hits, console, show_text=not quiet)
+    if not hits:
+        raise typer.Exit(1)
+
+
+@app.command("ast")
+def ast_cmd(
+    pattern: Annotated[str, typer.Argument(help="ast-grep pattern, e.g. 'conn.execute($$$)'.")],
+    paths: Annotated[list[str] | None, typer.Argument(help="Paths to search (default: .).")] = None,
+    lang: Annotated[
+        str | None, typer.Option("--lang", "-l", help="Language (inferred from paths if omitted).")
+    ] = None,
+    quiet: Annotated[
+        bool, typer.Option("--quiet", "-q", help="Locations only, no matched text.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Structural search by code shape, via ast-grep.
+
+    Use when the target is a *shape* rather than a name -- every call to a
+    function regardless of formatting, every `except` that swallows, every
+    `unwrap()`. `$VAR` captures one node, `$$$` captures many.
+    """
+    targets = tuple(paths or (".",))
+    resolved = lang or _infer_lang(targets)
+    if resolved is None:
+        raise typer.BadParameter("could not infer language; pass --lang (e.g. --lang python)")
+    hits = search.annotate(astgrep.search(pattern, targets, lang=resolved))
+    if as_json:
+        render.dump_json(list(hits), console)
+        return
+    render.render_hits(hits, console, show_text=not quiet)
+    if not hits:
+        raise typer.Exit(1)
+
+
+def _infer_lang(paths: tuple[str, ...]) -> str | None:
+    """Infer one language from explicit file paths, else from the tree's plurality."""
+    from collections import Counter
+
+    seen: Counter[str] = Counter()
+    for p in paths:
+        path = Path(p)
+        if path.is_file():
+            if (lg := astgrep.language_for(path)) is not None:
+                seen[lg] += 1
+        elif path.is_dir():
+            for child in path.rglob("*"):
+                if child.is_file() and (lg := astgrep.language_for(child)) is not None:
+                    seen[lg] += 1
+    return seen.most_common(1)[0][0] if seen else None
+
+
+@app.command("errors")
+def errors_cmd(
+    file: Annotated[Path | None, typer.Argument(help="Log file to parse (default: stdin).")] = None,
+    tool: Annotated[
+        str | None,
+        typer.Option("--tool", "-t", help=f"Force one parser: {', '.join(sorted(PARSERS))}."),
+    ] = None,
+    warnings: Annotated[
+        bool, typer.Option("--warnings/--no-warnings", help="Include warnings.")
+    ] = True,
+    context: Annotated[
+        bool,
+        typer.Option("--context", help="Also print the enclosing definition of each location."),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Normalise build/test/lint output into `severity file:line:col code message`.
+
+    Replaces the `2>&1 | grep '^error'` reflex, which drops rustc's location
+    (it sits on the following `-->` line) and cannot handle two toolchains in
+    one log. Reads stdin by default: `cargo build 2>&1 | cg errors`.
+    """
+    text = file.read_text(errors="replace") if file is not None else sys.stdin.read()
+    diags = parse_all(text, tool=tool)
+    if not warnings:
+        diags = tuple(d for d in diags if d.severity.value != "warning")
+    if as_json:
+        render.dump_json(list(diags), console)
+        return
+    render.render_diagnostics(diags, console)
+    if context:
+        console.print()
+        _render_diagnostic_context(diags)
+
+
+def _render_diagnostic_context(diags: tuple[Diagnostic, ...]) -> None:
+    """Print the definition surrounding each located diagnostic.
+
+    Best-effort: a diagnostic pointing at a generated or since-deleted file is
+    skipped rather than aborting the whole report.
+    """
+    for d in diags:
+        if not (d.file and d.line) or not Path(d.file).is_file():
+            continue
+        try:
+            render.render_excerpt(resolve(parse_target(f"{d.file}:{d.line}")), console)
+        except (TargetError, OSError):
+            continue
+
+
+def run() -> None:
+    """Console-script entry point with top-level error handling."""
+    try:
+        app()
+    except (
+        TargetError,
+        AstGrepUnavailableError,
+        UnsupportedLanguageError,
+        PathNotFoundError,
+        RipgrepUnavailableError,
+        ValueError,
+    ) as exc:
+        err_console.print(f"[bold red]error:[/bold red] {exc}")
+        raise SystemExit(2) from exc
+    except BrokenPipeError:
+        raise SystemExit(0) from None
+
+
+if __name__ == "__main__":
+    run()

@@ -1,0 +1,288 @@
+"""Thin, typed wrapper over the `ast-grep` binary.
+
+Everything structural in `cg` is delegated here rather than reimplemented:
+`ast-grep outline` already knows every tree-sitter grammar it ships, so file
+structure, node spans and member nesting come from it verbatim. This module's
+only jobs are to run the binary, convert its 0-indexed JSON into the 1-indexed
+model in `models.py`, and locate the identifier column that the LSP tool needs.
+"""
+
+from __future__ import annotations
+
+import functools
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Final
+
+from codegrep import jsonio
+from codegrep.jsonio import JsonObject
+from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
+
+TIMEOUT_S: Final = 120
+
+# Grounded in `ast-grep outline --json` output across Python, Rust, TypeScript
+# and OCaml -- not guessed. ast-grep's vocabulary is language-flavoured (`struct`
+# in Rust, `interface` in TS, `object` for an `impl` block); this collapses it so
+# `--kind function` means the same thing in every language.
+_KIND_MAP: Final[dict[str, SymbolKind]] = {
+    "function": SymbolKind.FUNCTION,
+    "method": SymbolKind.METHOD,
+    "class": SymbolKind.CLASS,
+    "struct": SymbolKind.CLASS,
+    "object": SymbolKind.CLASS,
+    "interface": SymbolKind.TYPE,
+    "enum": SymbolKind.TYPE,
+    "type": SymbolKind.TYPE,
+    "field": SymbolKind.FIELD,
+    "enumMember": SymbolKind.FIELD,
+    "property": SymbolKind.FIELD,
+    "constant": SymbolKind.CONSTANT,
+    "variable": SymbolKind.VARIABLE,
+    "module": SymbolKind.MODULE,
+    "namespace": SymbolKind.MODULE,
+}
+
+# ast-grep infers language from the file extension for path inputs; this table is
+# only consulted for the `--lang` flag when the user searches a bare pattern.
+_EXT_LANG: Final[dict[str, str]] = {
+    ".py": "python",
+    ".pyi": "python",
+    ".rs": "rust",
+    ".ts": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".tsx": "tsx",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "javascript",
+    ".go": "go",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".hh": "cpp",
+    ".hs": "haskell",
+    ".java": "java",
+    ".rb": "ruby",
+    # .ml/.mli are deliberately absent: ast-grep 0.45 has no OCaml grammar, so
+    # inferring "ocaml" here would only surface a confusing binary-level error.
+    # `cg find --lang ocaml` still works -- that path is ripgrep, not ast-grep.
+    ".lua": "lua",
+    ".ex": "elixir",
+    ".exs": "elixir",
+    ".kt": "kotlin",
+    ".scala": "scala",
+    ".swift": "swift",
+    ".php": "php",
+    ".cs": "csharp",
+    ".html": "html",
+    ".css": "css",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".json": "json",
+}
+
+
+# Languages ast-grep cannot parse at all, checked before shelling out so the
+# error names the limitation instead of surfacing a raw clap parse failure.
+UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml"})
+
+# Languages ast-grep parses but has no `outline` extraction rules for: patterns
+# and search work, structure does not. Reported so a caller can explain an
+# empty outline rather than implying the file has no definitions.
+NO_OUTLINE_RULES: Final[frozenset[str]] = frozenset({"haskell"})
+
+
+class AstGrepUnavailableError(RuntimeError):
+    """Raised when the `ast-grep` binary is not on PATH."""
+
+
+class UnsupportedLanguageError(RuntimeError):
+    """Raised for a language ast-grep has no grammar for."""
+
+
+class PathNotFoundError(RuntimeError):
+    """Raised when a requested path does not exist.
+
+    ast-grep prints `No such file or directory` to stderr but still exits 0, so
+    without this check a typo'd path is indistinguishable from a real empty
+    result -- exactly the silent failure the fail-loud rule exists to prevent.
+    """
+
+
+def binary() -> str:
+    """Absolute path to the ast-grep binary.
+
+    Deliberately refuses to fall back to `sg`: on Arch `/usr/bin/sg` is
+    shadow-utils' setgid tool, an entirely unrelated program.
+    """
+    found = shutil.which("ast-grep")
+    if found is None:
+        raise AstGrepUnavailableError(
+            "ast-grep is not on PATH. Install it (`cargo install ast-grep` or "
+            "`pacman -S ast-grep`). Note: do NOT invoke it as `sg` -- that is shadow-utils."
+        )
+    return found
+
+
+def language_for(path: Path) -> str | None:
+    return _EXT_LANG.get(path.suffix.lower())
+
+
+def _check_paths(paths: tuple[str, ...]) -> None:
+    missing = [p for p in paths if not Path(p).exists()]
+    if missing:
+        raise PathNotFoundError(f"no such path: {', '.join(missing)}")
+
+
+def _check_language(lang: str | None) -> None:
+    if lang is not None and lang in UNSUPPORTED:
+        raise UnsupportedLanguageError(
+            f"ast-grep has no {lang} grammar, so structural search is unavailable for it. "
+            f"Use `cg find --lang {lang}` (text search) instead."
+        )
+
+
+def _run(args: list[str]) -> str:
+    proc = subprocess.run(
+        [binary(), *args],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_S,
+        check=False,
+    )
+    # ast-grep exits non-zero when a search finds nothing; that is not an error.
+    if proc.returncode not in (0, 1) and not proc.stdout.strip():
+        raise RuntimeError(f"ast-grep {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+@functools.lru_cache(maxsize=512)
+def _lines(file: str) -> tuple[str, ...]:
+    try:
+        return tuple(Path(file).read_text(errors="replace").splitlines())
+    except OSError:
+        return ()
+
+
+def _name_column(file: str, line_1: int, name: str, node_col_0: int) -> int:
+    """1-indexed column of `name` on `line_1`, for LSP positioning.
+
+    Falls back to the node's own start column when the identifier is not on the
+    node's first line (a decorated or multi-line signature), which still lands
+    inside the declaration and is good enough for `hover`/`findReferences`.
+    """
+    src = _lines(file)
+    if 0 < line_1 <= len(src) and name:
+        idx = src[line_1 - 1].find(name)
+        if idx >= 0:
+            return idx + 1
+    return node_col_0 + 1
+
+
+def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
+    rng = jsonio.get_obj(raw, "range")
+    start = jsonio.get_obj(rng, "start")
+    end = jsonio.get_obj(rng, "end")
+    start_line = jsonio.get_int(start, "line") + 1  # ast-grep JSON is 0-indexed
+    end_line = jsonio.get_int(end, "line") + 1
+    name = jsonio.get_str(raw, "name")
+    raw_kind = jsonio.get_str(raw, "symbolType", "other")
+    return Symbol(
+        name=name,
+        kind=_KIND_MAP.get(raw_kind, SymbolKind.OTHER),
+        raw_kind=raw_kind,
+        span=Span(start=start_line, end=max(end_line, start_line)),
+        signature=jsonio.get_str(raw, "signature").strip(),
+        file=file,
+        name_column=_name_column(file, start_line, name, jsonio.get_int(start, "column")),
+        exported=jsonio.get_bool(raw, "isExported"),
+        is_import=jsonio.get_bool(raw, "isImport"),
+        members=tuple(_parse_symbol(jsonio.obj(m), file) for m in jsonio.get_array(raw, "members")),
+    )
+
+
+def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline, ...]:
+    """File structure for each path.
+
+    ast-grep includes nested members when given a single file and only top-level
+    items when given a directory. That default is the right one for token economy
+    -- a directory outline is a map, a file outline is a table of contents -- so
+    it is passed through rather than overridden.
+    """
+    _check_paths(paths)
+    _check_language(lang)
+    args = ["outline", "--json=compact", "--color", "never"]
+    if lang:
+        args += ["--lang", lang]
+    args += list(paths)
+    out = _run(args).strip()
+    if not out:
+        return ()
+    try:
+        data = jsonio.array(jsonio.loads(out))
+    except ValueError as exc:
+        raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
+    outlines: list[Outline] = []
+    for record in data:
+        entry = jsonio.obj(record)
+        path = jsonio.get_str(entry, "path")
+        outlines.append(
+            Outline(
+                file=path,
+                language=jsonio.get_str(entry, "language"),
+                symbols=tuple(
+                    _parse_symbol(jsonio.obj(i), path) for i in jsonio.get_array(entry, "items")
+                ),
+            )
+        )
+    return tuple(outlines)
+
+
+def outline_of(file: str) -> Outline | None:
+    """Outline for exactly one file, or None when it cannot be parsed."""
+    try:
+        got = outline((file,))
+    except (PathNotFoundError, UnsupportedLanguageError):
+        return None
+    return got[0] if got else None
+
+
+def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...]:
+    """Run a structural `ast-grep` pattern and return its matches."""
+    _check_paths(paths)
+    _check_language(lang)
+    out = _run(
+        ["run", "--pattern", pattern, "--lang", lang, "--json=stream", "--color", "never", *paths]
+    )
+    hits: list[Hit] = []
+    for raw_line in out.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        try:
+            m = jsonio.obj(jsonio.loads(stripped))
+        except ValueError:
+            continue
+        rng = jsonio.get_obj(m, "range")
+        start = jsonio.get_obj(rng, "start")
+        # A structural match can span many lines. Only its first line is shown:
+        # the location plus the enclosing symbol already identify it, and
+        # `cg show file:line` prints the full node when the body is wanted.
+        raw_text = jsonio.get_str(m, "lines") or jsonio.get_str(m, "text")
+        first, _, rest = raw_text.partition("\n")
+        hits.append(
+            Hit(
+                file=jsonio.get_str(m, "file"),
+                line=jsonio.get_int(start, "line") + 1,
+                column=jsonio.get_int(start, "column") + 1,
+                text=first.rstrip() + (" ..." if rest.strip() else ""),
+            )
+        )
+    return tuple(hits)

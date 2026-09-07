@@ -1,0 +1,57 @@
+# code-grep (`cg`)
+
+Structure-aware code reading. A thin, tested wrapper over `ast-grep` and `ripgrep`
+that answers the questions a code reader actually asks, instead of the questions
+`grep` and `sed` happen to answer.
+
+Built by profiling 42,297 real tool calls across 1,366 Claude Code sessions.
+See [docs/profile.md](docs/profile.md) for what that profiling found.
+
+## Install
+
+```sh
+poetry install
+poetry run cg --help
+# or globally:
+pipx install .
+```
+
+Requires `ast-grep` and `ripgrep` on PATH.
+
+## The five commands
+
+| Command | Replaces | Why |
+|---|---|---|
+| `cg outline FILE` | `grep -n '^def \|^class '` | Real parser, every language, no per-language pattern |
+| `cg show F:42` | `sed -n '30,70p' F` | Prints the *whole enclosing definition*, exactly |
+| `cg find PAT` | `grep -rn --include=*.py` | Each hit names the definition it lives in |
+| `cg ast PAT` | — | Search by code shape, not text |
+| `cg errors` | `2>&1 \| grep '^error'` | Real parsers; keeps rustc's `-->` location |
+
+Every location is printed as `line:col`, which is exactly the `line`/`character`
+pair the LSP tool wants — so `findReferences` or `hover` follows with no extra
+search. See [docs/lsp.md](docs/lsp.md).
+
+## Examples
+
+```sh
+cg outline src/codegrep/show.py          # table of contents, with members
+cg outline src/ --kind class             # every class in the tree
+cg show src/codegrep/show.py@resolve     # one definition, by name
+cg show src/codegrep/cli.py:88           # the definition containing line 88
+cg find 'TargetError' --lang python      # hits annotated with enclosing fn
+cg ast 'except: $$$' --lang python       # bare excepts, structurally
+cargo build 2>&1 | cg errors             # normalised diagnostics
+pnpm tsc 2>&1 | cg errors --no-warnings
+```
+
+## Design rules
+
+- **Nothing structural is handrolled.** File structure, node spans and member
+  nesting all come from `ast-grep outline`; matching comes from `ripgrep`. This
+  package converts, joins and formats — that is all.
+- **Fail loud.** A missing binary raises with the install command, not a silent
+  fallback to a worse method.
+- **Token economy is a feature.** Results group by file, locations are
+  `line:col`, and a whole-file dump over 400 lines is refused in favour of an
+  outline.
