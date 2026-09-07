@@ -62,11 +62,20 @@ stakes are highest — before deleting or renaming something.
 | Python | `pyright-langserver` | installed |
 | TypeScript / JS | `typescript-language-server` | installed |
 | C / C++ | `clangd` | installed |
-| Rust | `rust-analyzer` | **not on PATH** — `rustup component add rust-analyzer` |
+| Rust | `rust-analyzer` | installed (nightly toolchain) |
 
-For Rust, until `rust-analyzer` is installed, `cg ast` is the best available
-substitute: `cg ast '$X.unwrap()' --lang rust` is structural even if it is not
-name-resolved.
+Rust was added with `rustup component add rust-analyzer`. The rustup shim at
+`/usr/lib/rustup/bin/rust-analyzer` is already on PATH, so no PATH change is
+needed — the component just has to exist for the *active* toolchain. Verify with
+`rust-analyzer analysis-stats <crate>`, which exercises full type inference; the
+`--version` string alone does not prove the component resolves.
+
+**Session caveat:** a language server installed part-way through a session is
+spawned but may never load its workspace — a rust-analyzer holding ~57 MB RSS has
+not loaded, one that has is 600 MB+. Symptom: `documentSymbol` answers (it is
+largely syntactic) while `hover`, `goToDefinition` and `findReferences` all
+return "not found". Restart the session rather than concluding the symbol is
+unused — a false "no references" is far more dangerous than a missing answer.
 
 ## Cost
 

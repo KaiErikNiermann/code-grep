@@ -114,7 +114,7 @@ def _span_for_symbol(
 
 
 def _span_for_line(
-    outline: Outline | None, target: Target, line: int, *, total: int, window: int
+    outline: Outline | None, line: int, *, total: int, window: int
 ) -> tuple[Span, Symbol | None, str]:
     if not 1 <= line <= total:
         raise TargetError(f"line {line} out of range (file has {total} lines)")
@@ -163,7 +163,7 @@ def resolve(target: Target, *, context: int = 0, window: int = 40) -> Excerpt:
     if target.symbol is not None:
         span, sym, reason = _span_for_symbol(outline, target, target.symbol)
     elif target.line is not None:
-        span, sym, reason = _span_for_line(outline, target, target.line, total=n, window=window)
+        span, sym, reason = _span_for_line(outline, target.line, total=n, window=window)
     else:
         span, sym, reason = _span_for_whole_file(target, n)
 

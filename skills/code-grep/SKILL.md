@@ -145,9 +145,14 @@ to:** `goToDefinition`, `findReferences` (is this safe to delete?), `hover`
 Grep cannot tell `self.parse` on a `Parser` from `self.parse` on a `Config`;
 `findReferences` can. Full guidance in [docs/lsp.md](../../docs/lsp.md).
 
-Servers on this machine: pyright, typescript-language-server, clangd.
-`rust-analyzer` is **not** installed (`rustup component add rust-analyzer`) — for
-Rust, `cg ast` is the best available substitute.
+Servers on this machine: pyright, typescript-language-server, clangd,
+rust-analyzer (nightly toolchain).
+
+**Never read a "no references found" as proof a symbol is unused without
+checking the server is live.** A server spawned mid-session may answer
+`documentSymbol` while returning empty for `hover`/`findReferences`/
+`goToDefinition`. Cross-check with `cg find <name>` — if that returns call sites
+and the LSP returns none, the LSP is not loaded, not the symbol unused.
 
 ## Standard exploration sequence
 
