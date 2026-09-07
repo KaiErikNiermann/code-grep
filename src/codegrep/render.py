@@ -189,7 +189,7 @@ def _diagnostic_location(d: Diagnostic) -> str:
     return shorten_path(d.file) if d.file else "-"
 
 
-def _elide_left(text: str, width: int) -> str:
+def elide_left(text: str, width: int) -> str:
     """Trim from the *start*, keeping the tail.
 
     A location's value is in its tail (`.../file.py:12:5`); truncating from the
@@ -204,7 +204,7 @@ def _elide_left(text: str, width: int) -> str:
 def _diagnostic_line(d: Diagnostic, *, code_width: int) -> Text:
     line = Text()
     line.append(f"{d.severity.value:<8}", style=_SEV_STYLE[d.severity])
-    line.append(_elide_left(_diagnostic_location(d), 46) + "  ", style="green")
+    line.append(elide_left(_diagnostic_location(d), 46) + "  ", style="green")
     if code_width:
         line.append(f"{(d.code or '')[:code_width]:<{code_width}}  ", style="magenta")
     line.append(d.message[:200])

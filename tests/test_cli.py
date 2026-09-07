@@ -128,14 +128,14 @@ class TestRendering:
     def test_location_elision_keeps_the_line_and_column(self) -> None:
         # Truncating from the right would drop `:12:5`, which is the part a
         # follow-up `cg show` or LSP call actually needs.
-        from codegrep.render import _elide_left
+        from codegrep.render import elide_left
 
-        got = _elide_left("a/very/deeply/nested/path/to/some/module/file.py:12:5", 20)
+        got = elide_left("a/very/deeply/nested/path/to/some/module/file.py:12:5", 20)
         assert got.endswith("file.py:12:5")
         assert got.startswith("...")
         assert len(got) == 20
 
     def test_short_location_is_padded_not_elided(self) -> None:
-        from codegrep.render import _elide_left
+        from codegrep.render import elide_left
 
-        assert _elide_left("a.py:1:1", 20) == "a.py:1:1".ljust(20)
+        assert elide_left("a.py:1:1", 20) == "a.py:1:1".ljust(20)
