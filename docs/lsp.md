@@ -70,12 +70,28 @@ needed — the component just has to exist for the *active* toolchain. Verify wi
 `rust-analyzer analysis-stats <crate>`, which exercises full type inference; the
 `--version` string alone does not prove the component resolves.
 
-**Session caveat:** a language server installed part-way through a session is
-spawned but may never load its workspace — a rust-analyzer holding ~57 MB RSS has
-not loaded, one that has is 600 MB+. Symptom: `documentSymbol` answers (it is
-largely syntactic) while `hover`, `goToDefinition` and `findReferences` all
-return "not found". Restart the session rather than concluding the symbol is
-unused — a false "no references" is far more dangerous than a missing answer.
+**Rust semantic ops do not currently work through the LSP tool** (measured
+2026-09-07, not assumed). The tool spawns rust-analyzer as a child of `claude`,
+but the server never loads a workspace: RSS stays flat at ~54 MB where a loaded
+one is ~600 MB. `documentSymbol` answers, because it is largely syntactic;
+`hover`, `goToDefinition` and `findReferences` return nothing.
+
+This is a client-side gap, not an install problem. The same binary, driven over
+stdio with a normal `initialize` (rootUri + workspaceFolders) -> `initialized`
+-> `didOpen` -> `hover`, loads to 599 MB and answers correctly. Restarting the
+session does not help: killing the server respawns an identically unloaded one,
+and it fails inside and outside the project root alike.
+
+**The dangerous part:** those operations return *empty rather than erroring*, so
+a `findReferences` on a symbol with real call sites reads as "unused". Observed
+concretely: the tool reported no references for `strip_ansi` while `cg find`
+showed a live call site. Until this is fixed, use `cg ast` for Rust
+(`cg ast '$X.unwrap()' --lang rust`) and never treat an empty `findReferences`
+as proof a symbol is unused without cross-checking `cg find`.
+
+A quick liveness check for any language:
+`ps -eo rss,comm | awk '$2=="rust-analyzer"'` — a three-figure MB number means
+loaded, ~50 MB means it is not.
 
 ## Cost
 

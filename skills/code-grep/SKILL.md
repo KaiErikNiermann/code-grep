@@ -146,13 +146,17 @@ Grep cannot tell `self.parse` on a `Parser` from `self.parse` on a `Config`;
 `findReferences` can. Full guidance in [docs/lsp.md](../../docs/lsp.md).
 
 Servers on this machine: pyright, typescript-language-server, clangd,
-rust-analyzer (nightly toolchain).
+rust-analyzer (nightly). Python and TypeScript work well through the LSP tool.
 
-**Never read a "no references found" as proof a symbol is unused without
-checking the server is live.** A server spawned mid-session may answer
-`documentSymbol` while returning empty for `hover`/`findReferences`/
-`goToDefinition`. Cross-check with `cg find <name>` — if that returns call sites
-and the LSP returns none, the LSP is not loaded, not the symbol unused.
+**Rust semantic ops are currently broken through the LSP tool** (measured, not
+assumed): rust-analyzer is spawned but never loads a workspace, so `hover`,
+`goToDefinition` and `findReferences` return empty while `documentSymbol` works.
+For Rust use `cg ast` instead — `cg ast '$X.unwrap()' --lang rust`.
+
+**Never read "no references found" as proof a symbol is unused.** Those ops fail
+*empty rather than erroring*. Always cross-check with `cg find <name>`: if that
+returns call sites and the LSP returns none, the LSP is not loaded — the symbol
+is not unused. This is the one failure mode here that can cause real damage.
 
 ## Standard exploration sequence
 
