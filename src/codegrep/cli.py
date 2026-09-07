@@ -311,6 +311,11 @@ def run() -> None:
     ) as exc:
         err_console.print(f"[bold red]error:[/bold red] {exc}")
         raise SystemExit(2) from exc
+    except RuntimeError as exc:
+        # A subprocess failing in an unanticipated way is still a user-facing
+        # error, not something to answer with a Python traceback.
+        err_console.print(f"[bold red]error:[/bold red] {exc}")
+        raise SystemExit(2) from exc
     except BrokenPipeError:
         raise SystemExit(0) from None
 

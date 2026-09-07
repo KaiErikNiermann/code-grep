@@ -136,6 +136,11 @@ def language_for(path: Path) -> str | None:
 
 
 def _check_paths(paths: tuple[str, ...]) -> None:
+    # An empty argument usually means an unset shell variable (`cg outline $f`
+    # with f unset). Path("") resolves to ".", so without this it would silently
+    # search the whole tree instead of reporting the mistake.
+    if any(not p.strip() for p in paths):
+        raise PathNotFoundError("empty path argument (an unset shell variable?)")
     missing = [p for p in paths if not Path(p).exists()]
     if missing:
         raise PathNotFoundError(f"no such path: {', '.join(missing)}")

@@ -186,3 +186,9 @@ class TestFailLoud:
         (tmp_path / "b.py").write_text("pp_x = 1\n")
         hits = search.find("pp_x", (str(tmp_path),), SearchOptions(lang="ocaml"), annotated=False)
         assert [Path(h.file).name for h in hits] == ["a.ml"]
+
+    def test_empty_path_argument_is_rejected(self) -> None:
+        # `cg outline $f` with an unset f: Path("") resolves to ".", so without
+        # an explicit guard this silently outlines the entire tree.
+        with pytest.raises(astgrep.PathNotFoundError, match="empty path"):
+            astgrep.outline(("",))
