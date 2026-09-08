@@ -40,6 +40,7 @@ cg outline src/ --kind class             # every class in the tree
 cg show src/codegrep/show.py@resolve     # one definition, by name
 cg show src/codegrep/cli.py:88           # the definition containing line 88
 cg find 'TargetError' --lang python      # hits annotated with enclosing fn
+cg find 'Target|Excerpt' src/            # alternation is `a|b` -- Rust regex, not BRE
 cg ast 'except: $$$' --lang python       # bare excepts, structurally
 cargo build 2>&1 | cg errors             # normalised diagnostics
 pnpm tsc 2>&1 | cg errors --no-warnings
@@ -51,7 +52,14 @@ pnpm tsc 2>&1 | cg errors --no-warnings
   nesting all come from `ast-grep outline`; matching comes from `ripgrep`. This
   package converts, joins and formats — that is all.
 - **Fail loud.** A missing binary raises with the install command, not a silent
-  fallback to a worse method.
+  fallback to a worse method, and a path that does not exist is an error
+  (`error: no such path`, exit 2) in *every* subcommand rather than an empty
+  result — both back ends fail quietly there, ast-grep by exiting 0 and ripgrep
+  by still printing an empty JSON summary.
+- **`cg find` patterns are Rust regex, ERE-flavoured** — it is ripgrep
+  underneath. Alternation is `a|b`; `a\|b` matches a literal pipe. A grep habit
+  produces a well-formed pattern that matches nothing, so an empty result whose
+  pattern carries a BRE-only escape prints a hint saying so.
 - **Token economy is a feature.** Results group by file, locations are
   `line:col`, and a whole-file dump over 400 lines is refused in favour of an
   outline.

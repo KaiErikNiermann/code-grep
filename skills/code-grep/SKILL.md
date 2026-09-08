@@ -40,7 +40,7 @@ Profiling 42,297 tool calls across 1,366 sessions found three costly habits
 | What's in this file? | `cg outline F` | `grep -n '^def \|^class ' F` |
 | Read the function at line N | `cg show F:N` | `sed -n 'N-20,N+20p' F` |
 | Read a named definition | `cg show F@name` | grep for it, then `sed` |
-| Find text, know where it lives | `cg find PAT` | `grep -rn PAT` |
+| Find text, know where it lives | `cg find PAT` | `grep -rn PAT` (and `a\|b` — see below) |
 | Find a code *shape* | `cg ast 'PAT'` | a regex that half-works |
 | Why did the build fail? | `cmd 2>&1 \| cg errors` | `... \| grep '^error'` |
 | **What does this name refer to?** | **the LSP tool** | any of the above |
@@ -89,6 +89,19 @@ cg find 'parse' -W --quiet          # whole word, locations only
 Every hit prints as `line:col  <enclosing symbol>  <matched text>`, grouped by
 file. The enclosing symbol is the point — it usually removes the need to read
 anything further.
+
+**The pattern is Rust regex, ERE-flavoured** — it is ripgrep underneath, not
+grep. Alternation is `a|b`; **`a\|b` matches a literal pipe** and so is a
+well-formed pattern that finds nothing. That is the one grep habit that crosses
+over silently:
+
+```bash
+cg find 'Substrate|makeListQuery' src/    # correct
+cg find 'Substrate\|makeListQuery' src/   # matches a literal `|` -> no matches
+```
+
+An empty result whose pattern carries a BRE-only escape (`\|`, `\(`, `\+`, `\?`,
+`\{`) prints a hint on stderr saying so. Use `-F` when a literal was intended.
 
 Flags: `-i` ignore case, `-F` literal, `-W` whole word, `-l/--lang`, `-g/--glob`,
 `-m/--max-count`, `--bare` (skip annotation, faster), `-q/--quiet`, `--json`.
@@ -195,9 +208,11 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
 - **Haskell, `.tree`, and other grammars without outline rules** — `cg find`
   still works, hits just come back with `-` for the enclosing symbol, and
   `cg outline` returns nothing. That is a tooling limit, not an empty file.
-- **A path that does not exist** — fails with `error: no such path`, exit 2.
-  ast-grep itself exits 0 there, so never read an empty result as "no matches"
-  without checking the path.
+- **A path that does not exist** — fails with `error: no such path`, exit 2, in
+  every subcommand. Neither back end does this on its own: ast-grep exits 0 and
+  ripgrep still prints an empty JSON summary, so `cg` checks the path up front.
+- **A `\|` in a `cg find` pattern** — a literal pipe, not alternation. Produces
+  "no matches" from a valid pattern; `cg` hints at it on an empty result.
 - **`cg show F@name` reports "symbol not found"** — it lists the known names; the
   symbol is likely a local variable, which is not a top-level definition. Use
   `cg find` instead.
