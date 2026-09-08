@@ -18,6 +18,7 @@ from typing import Final
 from codegrep import jsonio
 from codegrep.jsonio import JsonObject
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
+from codegrep.paths import PathNotFoundError, check_paths
 
 TIMEOUT_S: Final = 120
 
@@ -107,15 +108,6 @@ class UnsupportedLanguageError(RuntimeError):
     """Raised for a language ast-grep has no grammar for."""
 
 
-class PathNotFoundError(RuntimeError):
-    """Raised when a requested path does not exist.
-
-    ast-grep prints `No such file or directory` to stderr but still exits 0, so
-    without this check a typo'd path is indistinguishable from a real empty
-    result -- exactly the silent failure the fail-loud rule exists to prevent.
-    """
-
-
 def binary() -> str:
     """Absolute path to the ast-grep binary.
 
@@ -133,17 +125,6 @@ def binary() -> str:
 
 def language_for(path: Path) -> str | None:
     return _EXT_LANG.get(path.suffix.lower())
-
-
-def _check_paths(paths: tuple[str, ...]) -> None:
-    # An empty argument usually means an unset shell variable (`cg outline $f`
-    # with f unset). Path("") resolves to ".", so without this it would silently
-    # search the whole tree instead of reporting the mistake.
-    if any(not p.strip() for p in paths):
-        raise PathNotFoundError("empty path argument (an unset shell variable?)")
-    missing = [p for p in paths if not Path(p).exists()]
-    if missing:
-        raise PathNotFoundError(f"no such path: {', '.join(missing)}")
 
 
 def _check_language(lang: str | None) -> None:
@@ -221,7 +202,7 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     -- a directory outline is a map, a file outline is a table of contents -- so
     it is passed through rather than overridden.
     """
-    _check_paths(paths)
+    check_paths(paths)
     _check_language(lang)
     args = ["outline", "--json=compact", "--color", "never"]
     if lang:
@@ -261,7 +242,7 @@ def outline_of(file: str) -> Outline | None:
 
 def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...]:
     """Run a structural `ast-grep` pattern and return its matches."""
-    _check_paths(paths)
+    check_paths(paths)
     _check_language(lang)
     out = _run(
         ["run", "--pattern", pattern, "--lang", lang, "--json=stream", "--color", "never", *paths]

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from codegrep.cli import app
+from codegrep.cli import app, run
 
 runner = CliRunner()
 
@@ -79,6 +80,48 @@ class TestFindCmd:
         _need(has_rg, "rg")
         res = runner.invoke(app, ["find", "zzz_absent", str(tree)])
         assert res.exit_code == 1
+
+
+class TestFailLoudPaths:
+    """A path typo must read as an error in every subcommand, never as "no matches".
+
+    `cg find PAT src/detector/` when the real directory is `detectors/` is the
+    realistic shape: an empty result there is indistinguishable from "this
+    symbol is not used here", which is the conclusion the search was for.
+    """
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["find", "joined", "{missing}"],
+            ["find", "joined", "{missing}/x.py"],
+            ["outline", "{missing}"],
+            ["ast", "$X.foo()", "{missing}", "--lang", "python"],
+        ],
+    )
+    def test_missing_path_exits_two_and_says_so(
+        self,
+        args: list[str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        missing = str(tmp_path / "nope")
+        monkeypatch.setattr(sys, "argv", ["cg", *(a.format(missing=missing) for a in args)])
+        with pytest.raises(SystemExit) as exc:
+            run()
+        assert exc.value.code == 2
+        assert "no such path" in capsys.readouterr().err
+
+    def test_empty_path_argument_is_rejected(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # `cg find PAT $dir` with an unset dir would otherwise search the whole tree.
+        monkeypatch.setattr(sys, "argv", ["cg", "find", "joined", ""])
+        with pytest.raises(SystemExit) as exc:
+            run()
+        assert exc.value.code == 2
+        assert "empty path" in capsys.readouterr().err
 
 
 class TestErrorsCmd:

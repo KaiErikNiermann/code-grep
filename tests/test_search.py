@@ -8,6 +8,7 @@ import pytest
 
 from codegrep import astgrep, search
 from codegrep.models import SymbolKind
+from codegrep.paths import PathNotFoundError
 from codegrep.search import SearchOptions
 
 
@@ -161,8 +162,15 @@ class TestFailLoud:
     def test_missing_path_raises_rather_than_returning_empty(self) -> None:
         # ast-grep prints to stderr but exits 0 here, so without an explicit
         # check this silently reads as a clean empty result.
-        with pytest.raises(astgrep.PathNotFoundError, match="no such path"):
+        with pytest.raises(PathNotFoundError, match="no such path"):
             astgrep.outline(("definitely/not/here",))
+
+    def test_find_rejects_a_missing_path_rather_than_reporting_no_matches(self) -> None:
+        # rg exits 2 here but still prints a well-formed empty JSON summary, so
+        # the returncode alone cannot separate "searched, found nothing" from
+        # "never searched".
+        with pytest.raises(PathNotFoundError, match="no such path"):
+            search.find("anything", ("definitely/not/here/",), SearchOptions())
 
     def test_unsupported_language_names_the_limitation(self, tmp_path: Path) -> None:
         with pytest.raises(astgrep.UnsupportedLanguageError, match="no ocaml grammar"):
@@ -190,5 +198,5 @@ class TestFailLoud:
     def test_empty_path_argument_is_rejected(self) -> None:
         # `cg outline $f` with an unset f: Path("") resolves to ".", so without
         # an explicit guard this silently outlines the entire tree.
-        with pytest.raises(astgrep.PathNotFoundError, match="empty path"):
+        with pytest.raises(PathNotFoundError, match="empty path"):
             astgrep.outline(("",))

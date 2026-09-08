@@ -21,13 +21,10 @@ from rich.console import Console
 from rich.logging import RichHandler
 
 from codegrep import astgrep, render, search
-from codegrep.astgrep import (
-    AstGrepUnavailableError,
-    PathNotFoundError,
-    UnsupportedLanguageError,
-)
+from codegrep.astgrep import AstGrepUnavailableError, UnsupportedLanguageError
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Diagnostic, SymbolKind
+from codegrep.paths import PathNotFoundError
 from codegrep.search import RipgrepUnavailableError, SearchOptions
 from codegrep.show import TargetError, parse_target, resolve
 

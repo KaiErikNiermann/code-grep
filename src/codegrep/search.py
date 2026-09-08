@@ -17,6 +17,7 @@ from typing import Final
 
 from codegrep import astgrep, jsonio
 from codegrep.models import Hit, Outline
+from codegrep.paths import check_paths
 
 TIMEOUT_S: Final = 120
 
@@ -94,6 +95,7 @@ def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> li
 
 def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple[Hit, ...]:
     """Matches from ripgrep, before symbol annotation."""
+    check_paths(paths)
     proc = subprocess.run(
         [_rg_binary(), *_build_args(pattern, paths, opts)],
         capture_output=True,
@@ -101,9 +103,6 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
         timeout=TIMEOUT_S,
         check=False,
     )
-    # rg exits 1 for "no matches" and 2 for a real error; only 2 is a failure.
-    if proc.returncode == 2 and not proc.stdout.strip():
-        raise RuntimeError(f"ripgrep failed: {proc.stderr.strip()}")
     hits: list[Hit] = []
     for line in proc.stdout.splitlines():
         if not line.startswith("{"):
@@ -126,6 +125,12 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
                 text=jsonio.get_str(jsonio.get_obj(data, "lines"), "text").rstrip("\n"),
             )
         )
+    # rg exits 1 for "no matches" and 2 for a real error. Judging that by stdout
+    # would miss it: under --json rg prints a well-formed (empty) summary event
+    # even when it failed, so an unreadable file or a mid-search I/O error would
+    # otherwise be reported as a clean "no matches".
+    if proc.returncode == 2 and not hits:
+        raise RuntimeError(f"ripgrep failed: {proc.stderr.strip()}")
     return tuple(hits)
 
 
