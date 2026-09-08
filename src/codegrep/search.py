@@ -9,6 +9,7 @@ enclosing definition and LSP-ready coordinates.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -44,6 +45,52 @@ _LANG_GLOBS: Final[dict[str, tuple[str, ...]]] = {
     "php": ("*.php",),
     "csharp": ("*.cs",),
 }
+
+
+# `find` is advertised as the replacement for `grep -rn`, so a caller arrives
+# carrying grep habits -- and grep's default is BRE, where `\|` is alternation.
+# ripgrep is Rust regex (ERE-flavoured): there `\|` is a *literal* pipe, so
+# `a\|b` is a perfectly well-formed pattern that simply matches nothing. Nothing
+# in the search itself can flag that, which is why it is checked only once the
+# result is known to be empty.
+_BRE_FIX: Final[dict[str, str]] = {
+    "|": "alternation is `a|b`",
+    "(": "grouping is `(a)`",
+    ")": "grouping is `(a)`",
+    "{": "repetition is `a{2,3}`",
+    "}": "repetition is `a{2,3}`",
+    "+": "one-or-more is `a+`",
+    "?": "optional is `a?`",
+}
+
+# Scans left to right and non-overlapping, so the `\\` in `\\|` consumes its own
+# backslash and the following `|` is correctly read as unescaped.
+_ESCAPE_RE: Final = re.compile(r"\\(.)")
+
+
+def bre_escapes(pattern: str) -> tuple[str, ...]:
+    """The BRE-only escapes in `pattern`, deduplicated, in order of appearance."""
+    found = dict.fromkeys(
+        ch for m in _ESCAPE_RE.finditer(pattern) if (ch := m.group(1)) in _BRE_FIX
+    )
+    return tuple(f"\\{ch}" for ch in found)
+
+
+def regex_flavour_hint(pattern: str) -> str | None:
+    """Why an empty result may be a grep-BRE pattern rather than a real absence.
+
+    Returns None unless the pattern carries an escape that only means something
+    in BRE, so the hint never fires on a search that was simply specific.
+    """
+    escapes = bre_escapes(pattern)
+    if not escapes:
+        return None
+    fixes = "; ".join(dict.fromkeys(_BRE_FIX[e[1]] for e in escapes))
+    return (
+        f"pattern contains {', '.join(escapes)}, which ripgrep reads as a literal: "
+        f"`cg find` is Rust regex (ERE-flavoured), not grep's BRE -- {fixes}. "
+        "Use --fixed if the literal was what you meant."
+    )
 
 
 class RipgrepUnavailableError(RuntimeError):

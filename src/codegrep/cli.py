@@ -147,7 +147,13 @@ def show_cmd(
 
 @app.command("find")
 def find_cmd(
-    pattern: Annotated[str, typer.Argument(help="Regex (or literal with --fixed).")],
+    pattern: Annotated[
+        str,
+        typer.Argument(
+            help=r"Rust-regex pattern, ERE-flavoured: `a|b` for alternation, not `a\|b`. "
+            "Use --fixed for a literal."
+        ),
+    ],
     paths: Annotated[list[str] | None, typer.Argument(help="Paths to search (default: .).")] = None,
     lang: Annotated[
         str | None, typer.Option("--lang", "-l", help="Restrict to one language's files.")
@@ -172,11 +178,14 @@ def find_cmd(
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ) -> None:
-    """Text search whose results say which definition each match is inside.
+    r"""Text search whose results say which definition each match is inside.
 
     The annotation is the point: `grep -n` gives a line number that then costs a
     second read to place. Here every hit already names its enclosing function,
     and its `line:col` is a valid LSP position.
+
+    The engine is ripgrep, so patterns are Rust regex (ERE-flavoured), not
+    grep's BRE: alternation is `a|b`, and `a\|b` matches a literal pipe.
     """
     opts = SearchOptions(
         ignore_case=ignore_case,
@@ -188,6 +197,11 @@ def find_cmd(
         hidden=hidden,
     )
     hits = search.find(pattern, tuple(paths or ()), opts, annotated=not bare)
+    # An empty result is the one outcome a grep habit can silently produce, so
+    # it is also the only one worth spending a line of stderr on. Stderr keeps
+    # it out of the way of `--json` and of a piped result.
+    if not hits and not fixed and (hint := search.regex_flavour_hint(pattern)) is not None:
+        err_console.print(f"[yellow]hint:[/yellow] {hint}")
     if as_json:
         render.dump_json(list(hits), console)
         return

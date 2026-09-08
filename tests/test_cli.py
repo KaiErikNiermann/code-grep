@@ -82,6 +82,32 @@ class TestFindCmd:
         assert res.exit_code == 1
 
 
+class TestRegexFlavourHint:
+    def test_empty_result_from_a_bre_pattern_is_explained(
+        self, tree: Path, has_rg: bool, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _need(has_rg, "rg")
+        monkey_argv = ["cg", "find", r"free_function\|other", str(tree)]
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(sys, "argv", monkey_argv)
+            with pytest.raises(SystemExit):
+                run()
+        captured = capsys.readouterr()
+        assert "no matches" in captured.out
+        # The hint goes to stderr so it cannot corrupt a piped or --json result.
+        assert "Rust regex" in captured.err
+
+    def test_no_hint_when_the_pattern_is_already_ere(
+        self, tree: Path, has_rg: bool, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _need(has_rg, "rg")
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(sys, "argv", ["cg", "find", "zzz_absent|also_absent", str(tree)])
+            with pytest.raises(SystemExit):
+                run()
+        assert capsys.readouterr().err == ""
+
+
 class TestFailLoudPaths:
     """A path typo must read as an error in every subcommand, never as "no matches".
 

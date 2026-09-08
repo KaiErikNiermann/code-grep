@@ -112,6 +112,34 @@ class TestFind:
         assert hits and all(h.enclosing is None for h in hits)
 
 
+class TestRegexFlavour:
+    r"""A grep habit (`a\|b`) is a well-formed Rust-regex pattern that matches
+    nothing, so the only place to catch it is an empty result."""
+
+    @pytest.mark.parametrize(
+        ("pattern", "expected"),
+        [
+            (r"Substrate\|makeListQuery", (r"\|",)),
+            (r"foo\(bar\)", (r"\(", r"\)")),
+            (r"a\+b\?", (r"\+", r"\?")),
+            (r"a\|b\|c", (r"\|",)),  # deduplicated
+            ("Substrate|makeListQuery", ()),  # correct ERE alternation
+            (r"a\.b", ()),  # `\.` means the same in both flavours
+            (r"a\\|b", ()),  # escaped backslash, then real alternation
+        ],
+    )
+    def test_detects_only_bre_only_escapes(self, pattern: str, expected: tuple[str, ...]) -> None:
+        assert search.bre_escapes(pattern) == expected
+
+    def test_hint_names_the_flavour_and_the_fix(self) -> None:
+        hint = search.regex_flavour_hint(r"Substrate\|makeListQuery")
+        assert hint is not None
+        assert "alternation is `a|b`" in hint
+
+    def test_no_hint_for_a_pattern_with_nothing_suspicious(self) -> None:
+        assert search.regex_flavour_hint("Substrate|makeListQuery") is None
+
+
 class TestAstPattern:
     def test_structural_pattern_ignores_textual_lookalikes(
         self, tmp_path: Path, has_ast_grep: bool
