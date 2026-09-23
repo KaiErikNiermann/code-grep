@@ -107,6 +107,114 @@ Observed with `cg 0.1.0`.
 
 ---
 
+## 3. `cg errors` silently drops ALL ruff output — its parser predates ruff's current default format
+
+`cg errors` parses nothing from `ruff check` as shipped, and reports that as
+`no diagnostics` — the same words a clean run produces. Forcing `-t ruff` does
+not help.
+
+```
+$ .venv/bin/ruff --version
+ruff 0.15.20
+
+$ cat /tmp/ruffbait.py
+import os
+def f():
+    return NOPE
+
+$ .venv/bin/ruff check --no-cache /tmp/ruffbait.py
+I001 [*] Import block is un-sorted or un-formatted
+ --> /tmp/ruffbait.py:1:1
+  |
+1 | import os
+  | ^^^^^^^^^
+...
+F821 Undefined name `NOPE`
+ --> /tmp/ruffbait.py:3:12
+
+$ .venv/bin/ruff check --no-cache /tmp/ruffbait.py | cg errors
+no diagnostics                      # exit 0
+
+$ .venv/bin/ruff check --no-cache /tmp/ruffbait.py | cg errors -t ruff
+no diagnostics                      # exit 0
+```
+
+Cause, read from the source rather than guessed: `_RUFF` at
+`src/codegrep/diagnostics.py:137` is
+
+```python
+r"^(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+):\s+(?P<code>[A-Z]+\d+)\s+(?P<msg>.*)$"
+```
+
+a one-line `file:line:col: CODE msg` shape. That is ruff's **`concise`** output
+format. Ruff's default is now `full`, which puts the code and message on one
+line and the location on the *following* ` --> file:line:col` line — the exact
+two-line split the module docstring says the cargo parser exists to handle
+(`parse_all`'s own comment: rustc "sits on the following `-->` line"). Ruff
+moved to that shape and the parser did not follow.
+
+Workaround: `ruff check --output-format=concise | cg errors` parses correctly
+(verified: 3 diagnostics, `I001`/`F401`/`F821`, right lines and columns).
+
+**Severity: high.** This is the failure mode `cg errors` was written to prevent,
+turned on itself. A clean run and an unparsed run are the same output and the
+same exit code, so a harness that shells out to `cg errors` for a lint gate
+reads "no diagnostics" as green — and `ruff` is the single most likely Python
+tool to be piped into it. The pyright parser is unaffected (verified on real
+pyright output, including `--context`).
+
+Observed with `cg 0.1.0`, ruff 0.15.20.
+
+---
+
+## 4. `cg find` rejects ripgrep's context and type flags, with no equivalent
+
+`cg find` has no context-lines option, and the ripgrep spellings a grep habit reaches for fail with a usage error:
+
+```
+$ cg find 'enum Aggressiveness' src -A 12
+Usage: cg find [OPTIONS] {pattern} [paths]...
+╭─ Error ─────────────────────╮
+│ No such option: -A          │
+╰─────────────────────────────╯
+$ cg find 'pub struct .*Config' src --type rust
+│ No such option: --type      │
+```
+
+`--type` has an equivalent (`--lang`); `-A`/`-B`/`-C` do not. The intended follow-up is `cg show F:N` on the hit, which costs a second call where `rg -A 12` took one.
+
+**Severity: low.** Loud failure, nothing is silently wrong. It costs a round trip each time, and the path of least resistance after the error is `sed -n`, which is what the tool exists to replace.
+
+Observed with `cg 0.1.0`, 2026-09-23.
+
+---
+
+## 5. The global `cg` is a stale pipx snapshot, so fixes 1 and 2 never reached it
+
+`~/.local/bin/cg` is a regular (non-editable) pipx install. It predates commits `61a81a2` and `688abd6`, so the global command still has issue 1, which is struck through above as fixed. Both copies report the same version, so `--version` cannot tell them apart:
+
+```
+$ cg --version
+0.1.0
+$ cg find 'x' no_such_dir; echo "exit $?"
+no matches
+exit 1
+$ poetry run cg find 'x' no_such_dir; echo "exit $?"
+Error: no such path: no_such_dir
+exit 2
+$ diff -rq src/codegrep ~/.local/share/pipx/venvs/code-grep/lib/python3.14/site-packages/codegrep | grep -v __pycache__
+Files src/codegrep/astgrep.py and .../codegrep/astgrep.py differ
+Files src/codegrep/cli.py and .../codegrep/cli.py differ
+Only in src/codegrep: paths.py
+Files src/codegrep/search.py and .../codegrep/search.py differ
+```
+
+**Severity: medium.** Anything invoked as `cg`, which is every agent following the global instructions, still gets the silent "no matches" on a mistyped path. Fixes look done in this file and in `git log`, but they do not reach the command people actually run.
+
+Observed with `cg 0.1.0`, 2026-09-23.
+
+---
+
 ## What worked well, for contrast
 
 Recording these so the issues above are not read as a general verdict:
