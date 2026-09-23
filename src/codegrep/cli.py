@@ -156,11 +156,21 @@ def find_cmd(
     ],
     paths: Annotated[list[str] | None, typer.Argument(help="Paths to search (default: .).")] = None,
     lang: Annotated[
-        str | None, typer.Option("--lang", "-l", help="Restrict to one language's files.")
+        str | None,
+        typer.Option("--lang", "-l", "--type", "-t", help="Restrict to one language's files."),
     ] = None,
     glob: Annotated[
         list[str] | None, typer.Option("--glob", "-g", help="Extra ripgrep glob (repeatable).")
     ] = None,
+    after_context: Annotated[
+        int | None, typer.Option("--after-context", "-A", help="Show N lines after each match.")
+    ] = None,
+    before_context: Annotated[
+        int | None, typer.Option("--before-context", "-B", help="Show N lines before each match.")
+    ] = None,
+    context: Annotated[
+        int, typer.Option("--context", "-C", help="Show N lines around each match.")
+    ] = 0,
     ignore_case: Annotated[
         bool, typer.Option("--ignore-case", "-i", help="Case-insensitive.")
     ] = False,
@@ -195,6 +205,9 @@ def find_cmd(
         globs=tuple(glob or ()),
         max_count=max_count,
         hidden=hidden,
+        # As in grep, an explicit -A/-B wins over -C for its own side.
+        before_context=context if before_context is None else before_context,
+        after_context=context if after_context is None else after_context,
     )
     hits = search.find(pattern, tuple(paths or ()), opts, annotated=not bare)
     # An empty result is the one outcome a grep habit can silently produce, so

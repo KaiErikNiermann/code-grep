@@ -79,19 +79,52 @@ def render_hits(hits: tuple[Hit, ...], console: Console, *, show_text: bool = Tr
         by_file.setdefault(h.file, []).append(h)
     for file, group in by_file.items():
         console.print(f"[bold cyan]{shorten_path(file)}[/bold cyan]")
-        width = max(len(f"{h.line}:{h.column}") for h in group)
-        for h in group:
-            loc = f"{h.line}:{h.column}".ljust(width)
-            enc = f"{_kind(h.enclosing)} {h.enclosing.name}" if h.enclosing else "-"
-            line = Text("  ")
-            line.append(loc, style="green")
-            line.append("  ")
-            line.append(f"{enc:<28.28}", style="yellow")
-            if show_text:
-                line.append("  ")
-                line.append(h.text.strip()[:160])
-            console.print(line)
+        _render_file_hits(group, console, show_text=show_text)
     console.print(f"[dim]{len(hits)} match(es) in {len(by_file)} file(s)[/dim]")
+
+
+def _render_file_hits(group: list[Hit], console: Console, *, show_text: bool) -> None:
+    width = max(len(f"{h.line}:{h.column}") for h in group)
+    if not (show_text and any(h.before or h.after for h in group)):
+        for h in group:
+            console.print(_hit_line(h, width, text=h.text.strip() if show_text else None))
+        return
+    last_printed = 0
+    for h in group:
+        last_printed = _render_context_block(h, console, width, last_printed)
+
+
+def _hit_line(h: Hit, width: int, *, text: str | None) -> Text:
+    enc = f"{_kind(h.enclosing)} {h.enclosing.name}" if h.enclosing else "-"
+    line = Text("  ")
+    line.append(f"{h.line}:{h.column}".ljust(width), style="green")
+    line.append("  ")
+    line.append(f"{enc:<28.28}", style="yellow")
+    if text is not None:
+        line.append("  ")
+        line.append(text[:160])
+    return line
+
+
+def _render_context_block(h: Hit, console: Console, width: int, last_printed: int) -> int:
+    """Print one hit with its context, grep-style, skipping lines already shown.
+
+    Overlapping windows of neighbouring hits are merged rather than repeated;
+    a `--` marks a gap between blocks, as in `grep -C`. Indentation is kept,
+    since context is only useful if the shape of the code survives. Returns the
+    last line number printed.
+    """
+    first = h.before[0].line if h.before else h.line
+    if last_printed and first > last_printed + 1:
+        console.print("  [dim]--[/dim]")
+    pad = " " * (width + 2 + 28 + 2)
+    for c in h.before:
+        if c.line > last_printed:
+            console.print(Text(f"  {str(c.line).ljust(width)}{pad[width:]}{c.text[:160]}", "dim"))
+    console.print(_hit_line(h, width, text=h.text.rstrip()))
+    for c in h.after:
+        console.print(Text(f"  {str(c.line).ljust(width)}{pad[width:]}{c.text[:160]}", "dim"))
+    return h.after[-1].line if h.after else h.line
 
 
 def render_outline(outlines: tuple[Outline, ...], console: Console) -> None:

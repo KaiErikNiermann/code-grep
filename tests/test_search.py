@@ -112,6 +112,44 @@ class TestFind:
         assert hits and all(h.enclosing is None for h in hits)
 
 
+class TestContext:
+    def _file(self, tmp_path: Path) -> Path:
+        f = tmp_path / "ctx.py"
+        f.write_text("".join(f"line{n}\n" for n in range(1, 11)))
+        return f
+
+    def test_attaches_lines_on_each_side(self, tmp_path: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        f = self._file(tmp_path)
+        opts = SearchOptions(before_context=2, after_context=1)
+        (hit,) = search.find("line5", (str(f),), opts, annotated=False)
+        assert [(c.line, c.text) for c in hit.before] == [(3, "line3"), (4, "line4")]
+        assert [(c.line, c.text) for c in hit.after] == [(6, "line6")]
+
+    def test_a_neighbouring_match_is_a_hit_not_context(self, tmp_path: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        f = self._file(tmp_path)
+        opts = SearchOptions(before_context=2, after_context=2)
+        first, second = search.find("line[46]$", (str(f),), opts, annotated=False)
+        assert [c.line for c in first.after] == [5]
+        assert [c.line for c in second.before] == [5]
+
+    def test_context_survives_annotation(
+        self, tmp_path: Path, has_rg: bool, has_ast_grep: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        _need(has_ast_grep, "ast-grep")
+        f = self._file(tmp_path)
+        (hit,) = search.find("line5", (str(f),), SearchOptions(after_context=1))
+        assert [c.line for c in hit.after] == [6]
+
+    def test_no_context_by_default(self, tmp_path: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        f = self._file(tmp_path)
+        (hit,) = search.find("line5", (str(f),), SearchOptions(), annotated=False)
+        assert hit.before == hit.after == ()
+
+
 class TestRegexFlavour:
     r"""A grep habit (`a\|b`) is a well-formed Rust-regex pattern that matches
     nothing, so the only place to catch it is an empty result."""

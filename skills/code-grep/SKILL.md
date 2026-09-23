@@ -103,8 +103,10 @@ cg find 'Substrate\|makeListQuery' src/   # matches a literal `|` -> no matches
 An empty result whose pattern carries a BRE-only escape (`\|`, `\(`, `\+`, `\?`,
 `\{`) prints a hint on stderr saying so. Use `-F` when a literal was intended.
 
-Flags: `-i` ignore case, `-F` literal, `-W` whole word, `-l/--lang`, `-g/--glob`,
-`-m/--max-count`, `--bare` (skip annotation, faster), `-q/--quiet`, `--json`.
+Flags: `-i` ignore case, `-F` literal, `-W` whole word, `-l/--lang` (alias
+`-t/--type`), `-g/--glob`, `-m/--max-count`, `-A`/`-B`/`-C N` context lines
+(grep-style, overlapping windows merged), `--bare` (skip annotation, faster),
+`-q/--quiet`, `--json`.
 
 ### `cg ast` — match by shape, not spelling
 

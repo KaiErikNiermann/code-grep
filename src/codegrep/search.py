@@ -12,12 +12,14 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from typing import Final
+from dataclasses import dataclass, replace
+from itertools import chain
+from typing import Final, Literal
 
 from codegrep import astgrep, jsonio
-from codegrep.models import Hit, Outline
+from codegrep.models import ContextLine, Hit, Outline
 from codegrep.paths import check_paths
 
 TIMEOUT_S: Final = 120
@@ -108,6 +110,8 @@ class SearchOptions:
     globs: tuple[str, ...] = ()
     max_count: int | None = None
     hidden: bool = False
+    before_context: int = 0
+    after_context: int = 0
 
 
 def _rg_binary() -> str:
@@ -120,24 +124,28 @@ def _rg_binary() -> str:
 
 
 def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> list[str]:
-    args = ["--json", "--no-heading"]
-    if opts.ignore_case:
-        args.append("--ignore-case")
-    if opts.fixed_string:
-        args.append("--fixed-strings")
-    if opts.word:
-        args.append("--word-regexp")
-    if opts.hidden:
-        args.append("--hidden")
-    if opts.max_count is not None:
-        args += ["--max-count", str(opts.max_count)]
-    for g in opts.globs:
-        args += ["--glob", g]
-    if opts.lang:
-        for g in _LANG_GLOBS.get(opts.lang, ()):
-            args += ["--glob", g]
-    args += ["--regexp", pattern, *(paths or (".",))]
-    return args
+    switches = {
+        "--ignore-case": opts.ignore_case,
+        "--fixed-strings": opts.fixed_string,
+        "--word-regexp": opts.word,
+        "--hidden": opts.hidden,
+    }
+    valued = {
+        "--max-count": opts.max_count,
+        "--before-context": opts.before_context or None,
+        "--after-context": opts.after_context or None,
+    }
+    globs = (*opts.globs, *_LANG_GLOBS.get(opts.lang or "", ()))
+    return [
+        "--json",
+        "--no-heading",
+        *(flag for flag, on in switches.items() if on),
+        *chain.from_iterable((flag, str(v)) for flag, v in valued.items() if v is not None),
+        *chain.from_iterable(("--glob", g) for g in globs),
+        "--regexp",
+        pattern,
+        *(paths or (".",)),
+    ]
 
 
 def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple[Hit, ...]:
@@ -151,26 +159,19 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
         check=False,
     )
     hits: list[Hit] = []
-    for line in proc.stdout.splitlines():
-        if not line.startswith("{"):
+    context: dict[str, dict[int, str]] = {}
+    for kind, data in _events(proc.stdout):
+        file = jsonio.get_str(jsonio.get_obj(data, "path"), "text")
+        line_no = jsonio.get_int(data, "line_number")
+        text = jsonio.get_str(jsonio.get_obj(data, "lines"), "text").rstrip("\n")
+        if kind == "context":
+            context.setdefault(file, {})[line_no] = text
             continue
-        try:
-            evt = jsonio.obj(jsonio.loads(line))
-        except ValueError:
-            continue
-        if jsonio.get_str(evt, "type") != "match":
-            continue
-        data = jsonio.get_obj(evt, "data")
         submatches = jsonio.get_array(data, "submatches")
         # rg reports the match offset in bytes from the line start, 0-indexed.
         first = jsonio.obj(submatches[0]) if submatches else {}
         hits.append(
-            Hit(
-                file=jsonio.get_str(jsonio.get_obj(data, "path"), "text"),
-                line=jsonio.get_int(data, "line_number"),
-                column=jsonio.get_int(first, "start") + 1,
-                text=jsonio.get_str(jsonio.get_obj(data, "lines"), "text").rstrip("\n"),
-            )
+            Hit(file=file, line=line_no, column=jsonio.get_int(first, "start") + 1, text=text)
         )
     # rg exits 1 for "no matches" and 2 for a real error. Judging that by stdout
     # would miss it: under --json rg prints a well-formed (empty) summary event
@@ -178,7 +179,44 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
     # otherwise be reported as a clean "no matches".
     if proc.returncode == 2 and not hits:
         raise RuntimeError(f"ripgrep failed: {proc.stderr.strip()}")
-    return tuple(hits)
+    if not context:
+        return tuple(hits)
+    return tuple(_with_context(h, context.get(h.file, {}), opts) for h in hits)
+
+
+def _events(stdout: str) -> Iterator[tuple[Literal["match", "context"], jsonio.JsonObject]]:
+    """The `match` and `context` events of ripgrep's `--json` stream."""
+    for line in stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            evt = jsonio.obj(jsonio.loads(line))
+        except ValueError:
+            continue
+        match jsonio.get_str(evt, "type"):
+            case "match":
+                yield "match", jsonio.get_obj(evt, "data")
+            case "context":
+                yield "context", jsonio.get_obj(evt, "data")
+            case _:
+                pass
+
+
+def _with_context(hit: Hit, lines: dict[int, str], opts: SearchOptions) -> Hit:
+    """Attach the context lines ripgrep reported inside this hit's window.
+
+    ripgrep never reports a matching line as context, so a neighbouring match
+    inside the window is absent here and shows up as its own hit instead.
+    """
+
+    def window(lo: int, hi: int) -> tuple[ContextLine, ...]:
+        return tuple(ContextLine(line=n, text=lines[n]) for n in range(lo, hi) if n in lines)
+
+    return replace(
+        hit,
+        before=window(hit.line - opts.before_context, hit.line),
+        after=window(hit.line + 1, hit.line + 1 + opts.after_context),
+    )
 
 
 def annotate(hits: tuple[Hit, ...], *, workers: int = 8) -> tuple[Hit, ...]:
@@ -197,13 +235,7 @@ def annotate(hits: tuple[Hit, ...], *, workers: int = 8) -> tuple[Hit, ...]:
         for f, o in zip(files, ex.map(_safe_outline, files), strict=True):
             outlines[f] = o
     return tuple(
-        Hit(
-            file=h.file,
-            line=h.line,
-            column=h.column,
-            text=h.text,
-            enclosing=(o.enclosing(h.line) if (o := outlines.get(h.file)) else None),
-        )
+        replace(h, enclosing=(o.enclosing(h.line) if (o := outlines.get(h.file)) else None))
         for h in hits
     )
 

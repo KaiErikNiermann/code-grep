@@ -159,6 +159,14 @@ class Outline:
 
 
 @dataclass(frozen=True, slots=True)
+class ContextLine:
+    """A non-matching line shown around a search hit (`cg find -A/-B/-C`)."""
+
+    line: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Hit:
     """One search match, annotated with the definition that encloses it."""
 
@@ -167,6 +175,8 @@ class Hit:
     column: int
     text: str
     enclosing: Symbol | None = None
+    before: tuple[ContextLine, ...] = ()
+    after: tuple[ContextLine, ...] = ()
 
     @property
     def position(self) -> Position:

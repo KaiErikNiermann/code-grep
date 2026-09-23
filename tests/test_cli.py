@@ -81,6 +81,32 @@ class TestFindCmd:
         res = runner.invoke(app, ["find", "zzz_absent", str(tree)])
         assert res.exit_code == 1
 
+    def test_context_flags_merge_overlapping_windows(self, tmp_path: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        f = tmp_path / "ctx.py"
+        f.write_text("".join(f"line{n}\n" for n in range(1, 21)))
+        res = runner.invoke(app, ["find", "line(4|6|15)$", str(f), "-C", "1", "--bare"])
+        assert res.exit_code == 0
+        shown = [ln.split()[0].split(":")[0] for ln in res.stdout.splitlines()[1:-1]]
+        # 5 sits in both windows but prints once; the jump to 14 is marked.
+        assert shown == ["3", "4", "5", "6", "7", "--", "14", "15", "16"]
+
+    def test_explicit_side_overrides_context(self, tmp_path: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        f = tmp_path / "ctx.py"
+        f.write_text("".join(f"line{n}\n" for n in range(1, 11)))
+        res = runner.invoke(app, ["find", "line5", str(f), "-C", "2", "-A", "0", "--json"])
+        (hit,) = json.loads(res.stdout)
+        assert ([c["line"] for c in hit["before"]], hit["after"]) == ([3, 4], [])
+
+    def test_type_is_an_alias_for_lang(self, tree: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        by_type = runner.invoke(app, ["find", "free_function", str(tree), "-t", "python", "--bare"])
+        by_lang = runner.invoke(app, ["find", "free_function", str(tree), "-l", "python", "--bare"])
+        assert by_type.exit_code == 0
+        assert "notes.md" not in by_type.stdout
+        assert by_type.stdout == by_lang.stdout
+
 
 class TestRegexFlavourHint:
     def test_empty_result_from_a_bre_pattern_is_explained(
