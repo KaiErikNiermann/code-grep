@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from itertools import pairwise
 from typing import Final
 
 from codegrep.models import Diagnostic, Severity
@@ -134,25 +135,39 @@ def parse_pyright(text: str) -> tuple[Diagnostic, ...]:
 
 
 # --- ruff --------------------------------------------------------------------
-_RUFF: Final = re.compile(
-    r"^(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+):\s+(?P<code>[A-Z]+\d+)\s+(?P<msg>.*)$"
+# Two output formats. `concise` is one line, `file:line:col: F401 msg`. `full`,
+# ruff's default, puts `F401 msg` on one line and the location on the *next*
+# ` --> file:line:col` line, rustc-style. A syntax error carries no rule code but
+# the kebab-case `invalid-syntax:` instead; requiring the hyphen keeps rustc's
+# `warning:` / `error:` heads from being claimed as ruff's.
+_RUFF_CODE: Final = r"(?:(?P<code>[A-Z]+\d+)|(?P<kind>[a-z]+(?:-[a-z]+)+):)"
+_RUFF_CONCISE: Final = re.compile(
+    rf"^(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+):\s+{_RUFF_CODE}\s+(?P<msg>.*)$"
 )
+_RUFF_HEAD: Final = re.compile(rf"^{_RUFF_CODE}\s+(?P<msg>.*)$")
+
+
+def _ruff_diag(code: re.Match[str], loc: re.Match[str]) -> Diagnostic:
+    return Diagnostic(
+        tool="ruff",
+        severity=Severity.ERROR,
+        file=loc.group("file"),
+        line=int(loc.group("line")),
+        column=int(loc.group("col")),
+        code=code.group("code") or code.group("kind"),
+        message=code.group("msg").strip(),
+    )
 
 
 def parse_ruff(text: str) -> tuple[Diagnostic, ...]:
-    return tuple(
-        Diagnostic(
-            tool="ruff",
-            severity=Severity.ERROR,
-            file=m.group("file"),
-            line=int(m.group("line")),
-            column=int(m.group("col")),
-            code=m.group("code"),
-            message=m.group("msg").strip(),
-        )
-        for line in text.splitlines()
-        if (m := _RUFF.match(line.strip())) is not None
-    )
+    lines = [line.strip() for line in text.splitlines()]
+    concise = [_ruff_diag(m, m) for line in lines if (m := _RUFF_CONCISE.match(line))]
+    full = [
+        _ruff_diag(head, loc)
+        for line, nxt in pairwise(lines)
+        if (head := _RUFF_HEAD.match(line)) and (loc := _RUSTC_LOC.match(nxt))
+    ]
+    return (*concise, *full)
 
 
 # --- gcc / clang / generic `file:line:col: sev: msg` -------------------------

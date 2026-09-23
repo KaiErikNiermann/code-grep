@@ -75,11 +75,70 @@ class TestPyright:
         assert "(report" not in d.message
 
 
-class TestOthers:
-    def test_ruff(self) -> None:
+# `ruff check` in its default `full` format (ruff 0.16): the code and message
+# head each diagnostic, and the location sits on the following `-->` line.
+RUFF_FULL = """\
+F401 [*] `os` imported but unused
+ --> src/a.py:1:8
+  |
+1 | import os
+  |        ^^
+2 | def f():
+  |
+help: Remove unused import: `os`
+  |
+  - import os
+1 | def f():
+  |
+
+F821 Undefined name `NOPE`
+ --> src/a.py:3:12
+  |
+3 |     return NOPE
+  |            ^^^^
+
+invalid-syntax: Expected a parameter or the end of the parameter list
+ --> src/syn.py:1:7
+  |
+1 | def g(:
+  |       ^
+
+Found 3 errors.
+[*] 1 fixable with the `--fix` option.
+"""
+
+
+class TestRuff:
+    def test_concise(self) -> None:
         (d,) = parse_ruff("src/a.py:3:1: F401 `os` imported but unused\n")
         assert (d.file, d.line, d.code) == ("src/a.py", 3, "F401")
 
+    def test_full_format_recovers_location_from_following_arrow_line(self) -> None:
+        diags = parse_ruff(RUFF_FULL)
+        assert [(d.file, d.line, d.column, d.code) for d in diags] == [
+            ("src/a.py", 1, 8, "F401"),
+            ("src/a.py", 3, 12, "F821"),
+            ("src/syn.py", 1, 7, "invalid-syntax"),
+        ]
+        assert diags[0].message == "[*] `os` imported but unused"
+
+    def test_concise_syntax_error_has_no_rule_code(self) -> None:
+        (d,) = parse_ruff("src/syn.py:1:7: invalid-syntax: Expected a parameter\n")
+        assert (d.line, d.column, d.code, d.message) == (
+            1,
+            7,
+            "invalid-syntax",
+            "Expected a parameter",
+        )
+
+    def test_does_not_claim_rustc_heads(self) -> None:
+        assert parse_ruff(RUSTC) == ()
+
+    def test_auto_detect_reports_full_format_once(self) -> None:
+        assert [d.tool for d in parse_all(RUFF_FULL)] == ["ruff"] * 3
+
+
+class TestOthers:
     def test_gcc(self) -> None:
         (d,) = parse_gcc("main.c:10:3: error: expected ';' before '}' token\n")
         assert (d.file, d.line, d.column) == ("main.c", 10, 3)
