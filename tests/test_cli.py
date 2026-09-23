@@ -196,8 +196,10 @@ class TestErrorsCmd:
         assert json.loads(res.stdout)[0]["code"] == "F401"
 
 
-def test_version() -> None:
-    assert runner.invoke(app, ["--version"]).exit_code == 0
+def test_version_names_the_code_that_is_running() -> None:
+    res = runner.invoke(app, ["--version"])
+    assert res.exit_code == 0
+    assert str(Path(__file__).resolve().parent.parent / "src" / "codegrep") in res.stdout
 
 
 class TestRendering:

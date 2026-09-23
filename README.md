@@ -12,9 +12,13 @@ See [docs/profile.md](docs/profile.md) for what that profiling found.
 ```sh
 poetry install
 poetry run cg --help
-# or globally:
-pipx install .
+# or globally, editable, so the global `cg` tracks this tree:
+pipx install --editable .
 ```
+
+A plain `pipx install .` copies the package, and the global `cg` then silently
+keeps running whatever was current at install time. `cg --version` prints the
+directory the running code was loaded from, so a stale copy shows up there.
 
 Requires `ast-grep` and `ripgrep` on PATH.
 

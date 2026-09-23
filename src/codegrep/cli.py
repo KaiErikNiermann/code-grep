@@ -60,9 +60,12 @@ def _version_callback(value: bool) -> None:
         from importlib.metadata import PackageNotFoundError, version
 
         try:
-            console.print(version("code-grep"))
+            number = version("code-grep")
         except PackageNotFoundError:
-            console.print("0.1.0 (source)")
+            number = "unknown"
+        # The version number alone cannot tell a stale non-editable install from
+        # the working tree (both say 0.1.0), so name the code that is running.
+        console.print(f"{number} ({Path(__file__).resolve().parent})", soft_wrap=True)
         raise typer.Exit
 
 
