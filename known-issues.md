@@ -107,7 +107,13 @@ Observed with `cg 0.1.0`.
 
 ---
 
-## 3. `cg errors` silently drops ALL ruff output — its parser predates ruff's current default format
+## ~~3. `cg errors` silently drops ALL ruff output — its parser predates ruff's current default format~~
+
+**Fixed** in `0f11784`. `parse_ruff` now reads both the `concise` shape and the
+default `full` shape, pairing each `CODE msg` head with the ` --> file:line:col`
+line after it (the rustc location regex, reused). Ruff's code-less
+`invalid-syntax:` diagnostics, which the old pattern dropped in *both* formats,
+are parsed too. Tested against captured ruff 0.16 `full` output.
 
 `cg errors` parses nothing from `ruff check` as shipped, and reports that as
 `no diagnostics` — the same words a clean run produces. Forcing `-t ruff` does
@@ -167,7 +173,9 @@ Observed with `cg 0.1.0`, ruff 0.15.20.
 
 ---
 
-## 4. `cg find` rejects ripgrep's context and type flags, with no equivalent
+## ~~4. `cg find` rejects ripgrep's context and type flags, with no equivalent~~
+
+**Fixed** in `7358829`. `cg find` takes `-A`/`-B`/`-C N`, rendered grep-style with overlapping windows merged and gaps marked `--`, and carried in `--json` as `before`/`after` on each hit. `-t/--type` is an alias for `--lang`.
 
 `cg find` has no context-lines option, and the ripgrep spellings a grep habit reaches for fail with a usage error:
 
@@ -189,7 +197,9 @@ Observed with `cg 0.1.0`, 2026-09-23.
 
 ---
 
-## 5. The global `cg` is a stale pipx snapshot, so fixes 1 and 2 never reached it
+## ~~5. The global `cg` is a stale pipx snapshot, so fixes 1 and 2 never reached it~~
+
+**Fixed** in `d721c7f` and by reinstalling. The global `cg` is now `pipx install --editable .`, which the README recommends, so it tracks the working tree. `cg --version` also prints the directory the running code was loaded from, so a stale copy is visible. With pipx's uv backend `--force` does not replace the venv; it took `pipx uninstall code-grep` first.
 
 `~/.local/bin/cg` is a regular (non-editable) pipx install. It predates commits `61a81a2` and `688abd6`, so the global command still has issue 1, which is struck through above as fixed. Both copies report the same version, so `--version` cannot tell them apart:
 
