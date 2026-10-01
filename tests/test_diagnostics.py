@@ -183,6 +183,13 @@ class TestAutoDetect:
         diags = parse_all("src/a.py:3:1: F401 `os` imported but unused\n")
         assert len(diags) == 1
 
+    def test_ansi_colour_codes_do_not_hide_diagnostics(self) -> None:
+        coloured = "\033[0m\033[91merror[E0308]: mismatched types\033[0m\n  --> src/main.rs:71:4\n"
+        assert parse_all(coloured) == parse_all(
+            "error[E0308]: mismatched types\n  --> src/main.rs:71:4\n"
+        )
+        assert parse_all(coloured, tool="cargo")
+
     def test_empty_input_is_empty_output(self) -> None:
         assert parse_all("") == ()
 

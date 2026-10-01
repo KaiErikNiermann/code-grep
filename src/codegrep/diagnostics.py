@@ -19,6 +19,8 @@ from collections.abc import Callable
 from itertools import pairwise
 from typing import Final
 
+from rich.text import Text
+
 from codegrep.models import Diagnostic, Severity
 
 Parser = Callable[[str], tuple[Diagnostic, ...]]
@@ -295,7 +297,11 @@ def parse_all(text: str, *, tool: str | None = None) -> tuple[Diagnostic, ...]:
     by (file, line, column, message). Running a build that emits both rustc and
     ruff output therefore yields both, which a single hand-written `grep '^error'`
     could never do.
+
+    Colour codes are stripped first: `docker build` and `--color=always` wrap each
+    line in escapes, which would otherwise hide every `^error` from the anchors.
     """
+    text = Text.from_ansi(text).plain
     if tool is not None:
         parser = PARSERS.get(tool)
         if parser is None:
