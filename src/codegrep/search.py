@@ -19,7 +19,7 @@ from itertools import chain
 from typing import Final, Literal
 
 from codegrep import astgrep, jsonio
-from codegrep.models import ContextLine, Hit, Outline
+from codegrep.models import ContextLine, Hit, Outline, Symbol
 from codegrep.paths import check_paths
 
 TIMEOUT_S: Final = 120
@@ -64,6 +64,9 @@ _BRE_FIX: Final[dict[str, str]] = {
     "+": "one-or-more is `a+`",
     "?": "optional is `a?`",
 }
+
+# A line opening with one of these decorates the definition below it.
+_DECORATOR_PREFIXES: Final = ("@", "#[")
 
 # Scans left to right and non-overlapping, so the `\\` in `\\|` consumes its own
 # backslash and the following `|` is correctly read as unescaped.
@@ -235,9 +238,16 @@ def annotate(hits: tuple[Hit, ...], *, workers: int = 8) -> tuple[Hit, ...]:
         for f, o in zip(files, ex.map(_safe_outline, files), strict=True):
             outlines[f] = o
     return tuple(
-        replace(h, enclosing=(o.enclosing(h.line) if (o := outlines.get(h.file)) else None))
+        replace(h, enclosing=_enclosing(h, o) if (o := outlines.get(h.file)) else None)
         for h in hits
     )
+
+
+def _enclosing(hit: Hit, outline: Outline) -> Symbol | None:
+    """The definition a hit belongs to; for a decorator line, the one it decorates."""
+    if hit.text.lstrip().startswith(_DECORATOR_PREFIXES):
+        return outline.following(hit.line)
+    return outline.enclosing(hit.line)
 
 
 def _safe_outline(file: str) -> Outline | None:

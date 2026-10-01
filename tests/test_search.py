@@ -65,6 +65,21 @@ class TestFind:
         assert hits
         assert all(h.enclosing is not None and h.enclosing.name == "greet" for h in hits)
 
+    def test_decorator_line_resolves_to_the_definition_it_decorates(
+        self, tmp_path: Path, has_rg: bool, has_ast_grep: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        _need(has_ast_grep, "ast-grep")
+        (tmp_path / "m.py").write_text(
+            "import functools\n\n\nclass K:\n    @functools.cache\n    def meth(self):\n"
+            "        return 1\n\n\n@functools.cache\ndef top():\n    return 2\n"
+        )
+        hits = search.find(r"@functools\.cache", (str(tmp_path),), SearchOptions())
+        assert [(h.line, h.enclosing.name if h.enclosing else None) for h in hits] == [
+            (5, "meth"),
+            (10, "top"),
+        ]
+
     def test_lang_filter_excludes_other_file_types(self, tree: Path, has_rg: bool) -> None:
         _need(has_rg, "rg")
         # `free_function` appears in prose in notes.md as well as in the Python.
