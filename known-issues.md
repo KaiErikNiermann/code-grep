@@ -225,16 +225,66 @@ Observed with `cg 0.1.0`, 2026-09-23.
 
 ---
 
-## What worked well, for contrast
+## ~~6. `cg outline` on a shell script says "no symbols found" and exits 0~~
 
-Recording these so the issues above are not read as a general verdict:
+**Fixed** (uncommitted at time of writing). Cause: `ast-grep outline` (0.45.3) parses Bash but returns `items: []`, since it has no outline rules for it. `cg outline` now falls back, for languages listed in `_OUTLINE_FALLBACK_KIND` in `src/codegrep/astgrep.py`, to an `ast-grep scan` rule on `function_definition` and returns a flat list of functions (nested shell functions are not nested in the result). Other languages with the same gap, such as Haskell, still report empty.
 
-- `cmd 2>&1 | cg errors --no-warnings` on `tsc --noEmit` output — prints
-  `no diagnostics` on a clean run and `file:line:col` otherwise. Replaced every
-  ad-hoc grep over compiler output in the session.
-- `cg show F@name` and `cg show F:N` — bounded correctly every time, including
-  on a 1700-line generated-ish script where a `sed` window would have been a
-  guess.
-- `cg outline DIR --kind function` — one call replaced reading five files.
-- `cg find` annotating each hit with its enclosing symbol — repeatedly removed
-  the need to open the file at all.
+A bash script with a dozen functions outlines as empty, with the same message and exit code as a file that really has no definitions. Nothing says the language is unsupported, so the reader concludes the file has no functions and falls back to reading all of it.
+
+```
+$ grep -c '^stage_[a-z_]*()' ci/run.sh
+12
+$ cg outline ci/run.sh; echo "exit $?"
+no symbols found
+exit 0
+```
+
+**Severity: low.** Shell is a small share of the code read, but "no symbols" is a false statement about the file, and exit 0 hides it from a script that checks.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-09-27.
+
+---
+
+## ~~7. `cg find` gives a decorator line no enclosing symbol~~
+
+**Fixed** in `d327403`. Cause: `ast-grep outline` spans a definition from the `def`, so the decorator line above it is outside every span. `annotate` in `src/codegrep/search.py` now resolves a hit whose text starts with `@` or `#[` to the next symbol that starts after it (`Outline.following`).
+
+A match on a decorator line is printed with `-` as its enclosing symbol, the same as a module-level line, although the decorator belongs to the definition right below it. A sweep for cached or decorated functions (`@functools.cache`) then names none of the functions it found, and every hit needs a second `cg show F:N+1` to learn what it decorates.
+
+```
+$ cd python-project
+$ cg find '@functools\.cache' src/app/core/storage.py
+src/app/core/storage.py
+  60:1  -                             @functools.cache
+1 match(es) in 1 file(s)
+$ echo $?
+0
+```
+
+The function is `kind_of`, at line 61.
+
+**Severity: low.** Nothing is wrong or missing, but the one question a decorator search asks (which functions?) goes unanswered, and "-" reads as "at module level".
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-09-29.
+
+## ~~8. `cg errors` finds nothing when lines carry ANSI colour codes~~
+
+**Fixed** in `46dabf8`. Cause: the parsers anchor on `^error`, and the escape sequences sat in front of it. `parse_all` in `src/codegrep/diagnostics.py` now reduces the input to plain text (`rich.text.Text.from_ansi`) before any parser runs.
+
+`docker build` (the legacy builder) wraps every line a `RUN` step writes to stderr in colour codes, so a failing `cargo build` inside a Dockerfile produces lines like `\033[0m\033[91merror[E0308]: ...`. `cg errors` does not strip them, matches nothing, and reports success:
+
+```
+$ printf 'error[E0308]: mismatched types\n  --> src/main.rs:71:4\n' | cg errors; echo "exit=$?"
+error   src/main.rs:71:4                                E0308  mismatched types
+1 error(s), 0 warning(s) from cargo
+exit=0
+$ printf '\033[0m\033[91merror[E0308]: mismatched types\n  --> src/main.rs:71:4\n' | cg errors; echo "exit=$?"
+no diagnostics
+exit=0
+```
+
+The same applies to any tool forced into colour (`cargo --color=always`, `CLICOLOR_FORCE`, CI logs captured from a TTY).
+
+**Severity: medium.** A failed build reads as "no diagnostics" with exit 0, which is the answer the command exists to rule out; the four real errors in that build log only showed up by reading it raw.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-01.
