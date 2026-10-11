@@ -1,0 +1,50 @@
+# Outline rules passed to `ast-grep outline --outline-rules`, on top of its defaults.
+#
+# ast-grep's default C and C++ `function` rules (0.45.3 through 0.50.0) only match a
+# `function_definition` whose declarator is a `function_declarator`. A function that
+# returns a pointer or a C++ reference wraps that in a `pointer_declarator` or
+# `reference_declarator`, so `PyObject *f(void)` or `int &g()` is missing from the
+# outline. These rules match one or two such wrappers (`T *f`, `T **f`, `T *&f`).
+id: cg-c-pointer-function
+language: C
+role: item
+symbolType: function
+rule:
+  kind: function_definition
+  has:
+    field: declarator
+    kind: pointer_declarator
+    has:
+      field: declarator
+      any:
+        - kind: function_declarator
+          has: {field: declarator, pattern: $NAME}
+        - kind: pointer_declarator
+          has:
+            field: declarator
+            kind: function_declarator
+            has: {field: declarator, pattern: $NAME}
+name: $NAME
+isExported: true
+---
+# `reference_declarator` holds its inner declarator as an unnamed child, so the
+# C++ rule matches children by kind rather than by the `declarator` field.
+id: cg-cpp-pointer-function
+language: Cpp
+role: item
+symbolType: function
+rule:
+  kind: function_definition
+  has:
+    field: declarator
+    any: [{kind: pointer_declarator}, {kind: reference_declarator}]
+    has:
+      any:
+        - kind: function_declarator
+          has: {field: declarator, pattern: $NAME}
+        - any: [{kind: pointer_declarator}, {kind: reference_declarator}]
+          has:
+            kind: function_declarator
+            has: {field: declarator, pattern: $NAME}
+name: $NAME
+isExported: true

@@ -10,13 +10,14 @@ model in `models.py`, and locate the identifier column that the LSP tool needs.
 from __future__ import annotations
 
 import functools
+import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Final
 
 from codegrep import jsonio
-from codegrep.jsonio import JsonObject
+from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
 
@@ -99,6 +100,34 @@ UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml"})
 # empty outline rather than implying the file has no definitions.
 NO_OUTLINE_RULES: Final[frozenset[str]] = frozenset({"haskell"})
 
+# Extra outline rules added on top of ast-grep's defaults; the file says what they fix.
+_OUTLINE_RULES: Final = Path(__file__).with_name("outline_rules.yml")
+_OUTLINE_ARGS: Final = (
+    "outline",
+    "--json=compact",
+    "--color",
+    "never",
+    "--outline-rules",
+    str(_OUTLINE_RULES),
+)
+
+# Statement-like macros that C extension code writes bare, with no trailing `;`.
+# tree-sitter cannot expand macros, so it misreads what follows one: a
+# `Py_END_ALLOW_THREADS` line before `if (x) {...}` parses as a K&R-style function
+# named `if`, and the function around both is lost. Each macro is replaced with
+# the brace or `;` it expands to, padded to its own width, so every line and
+# column ast-grep reports still points into the real file.
+_STATEMENT_MACROS: Final[dict[str, str]] = {
+    "Py_BEGIN_ALLOW_THREADS": "{",
+    "Py_END_ALLOW_THREADS": "}",
+    "Py_BLOCK_THREADS": ";",
+    "Py_UNBLOCK_THREADS": ";",
+}
+_STATEMENT_MACRO_RE: Final = re.compile(r"\b(?:" + "|".join(_STATEMENT_MACROS) + r")\b")
+
+# ast-grep's outline `language` value -> its `--lang` name, for the C family.
+_C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
+
 
 class AstGrepUnavailableError(RuntimeError):
     """Raised when the `ast-grep` binary is not on PATH."""
@@ -135,9 +164,10 @@ def _check_language(lang: str | None) -> None:
         )
 
 
-def _run(args: list[str]) -> str:
+def _run(args: list[str], *, stdin: str | None = None) -> str:
     proc = subprocess.run(
         [binary(), *args],
+        input=stdin,
         capture_output=True,
         text=True,
         timeout=TIMEOUT_S,
@@ -204,31 +234,54 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     """
     check_paths(paths)
     _check_language(lang)
-    args = ["outline", "--json=compact", "--color", "never"]
+    args = list(_OUTLINE_ARGS)
     if lang:
         args += ["--lang", lang]
-    args += list(paths)
-    out = _run(args).strip()
-    if not out:
-        return ()
-    try:
-        data = jsonio.array(jsonio.loads(out))
-    except ValueError as exc:
-        raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
+    # `--stdin` input counts as a file, so a re-parse asks for a directory's view.
+    items_mode = ["--items", "exports"] if any(Path(p).is_dir() for p in paths) else []
     outlines: list[Outline] = []
-    for record in data:
+    for record in _outline_records(_run([*args, *paths])):
         entry = jsonio.obj(record)
         path = jsonio.get_str(entry, "path")
+        language = jsonio.get_str(entry, "language")
+        items = jsonio.get_array(entry, "items")
+        if (c_lang := _C_FAMILY.get(language)) and (source := _without_statement_macros(path)):
+            stdin_args = [*_OUTLINE_ARGS, *items_mode, "--stdin", "--lang", c_lang]
+            reparsed = _outline_records(_run(stdin_args, stdin=source))
+            items = jsonio.get_array(jsonio.obj(reparsed[0]), "items") if reparsed else []
         outlines.append(
             Outline(
                 file=path,
-                language=jsonio.get_str(entry, "language"),
-                symbols=tuple(
-                    _parse_symbol(jsonio.obj(i), path) for i in jsonio.get_array(entry, "items")
-                ),
+                language=language,
+                symbols=tuple(_parse_symbol(jsonio.obj(i), path) for i in items),
             )
         )
     return tuple(outlines)
+
+
+def _outline_records(out: str) -> list[JsonValue]:
+    """The per-file records of `ast-grep outline --json=compact` output."""
+    if not out.strip():
+        return []
+    try:
+        return jsonio.array(jsonio.loads(out))
+    except ValueError as exc:
+        raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
+
+
+def _without_statement_macros(file: str) -> str | None:
+    """`file`'s source with `_STATEMENT_MACROS` expanded, or None if it uses none.
+
+    A file that is not valid UTF-8 is left to ast-grep as it is: decoding it with
+    replacement characters would shift the byte columns ast-grep reports.
+    """
+    try:
+        source = Path(file).read_text(encoding="utf-8", newline="")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not _STATEMENT_MACRO_RE.search(source):
+        return None
+    return _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
 
 
 def outline_of(file: str) -> Outline | None:

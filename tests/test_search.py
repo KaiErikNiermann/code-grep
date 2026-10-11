@@ -55,6 +55,77 @@ class TestOutlineParsing:
         assert {m.name for m in greeter.members} >= {"greet", "shout"}
 
 
+# GNU-style C with a pointer return type and the bare CPython GIL macros: the
+# shape of nearly every function in a C extension module.
+C_SAMPLE = """\
+int first(void) { return 1; }
+
+PyObject *
+gil_released(PyObject *self) {
+    int x;
+    Py_BEGIN_ALLOW_THREADS
+    x = work();
+    Py_END_ALLOW_THREADS
+    if (x) {
+        return NULL;
+    }
+    return NULL;
+}
+
+struct s **two_stars(void) { return 0; }
+
+int last(void) { return 3; }
+"""
+
+
+class TestCOutline:
+    def test_pointer_returning_and_macro_wrapped_functions_are_listed(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "ext.c"
+        f.write_text(C_SAMPLE)
+        o = astgrep.outline_of(str(f))
+        assert o is not None
+        spans = {s.name: (s.span.start, s.span.end) for s in o.symbols}
+        # No `if` misread as a K&R function after `Py_END_ALLOW_THREADS`, and the
+        # spans are those of the real file, not of the macro-free copy.
+        assert spans == {
+            "first": (1, 1),
+            "gil_released": (3, 13),
+            "two_stars": (15, 15),
+            "last": (17, 17),
+        }
+
+    def test_directory_outline_gets_the_same_functions(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        (tmp_path / "ext.c").write_text(C_SAMPLE)
+        (o,) = astgrep.outline((str(tmp_path),))
+        assert [s.name for s in o.symbols] == ["first", "gil_released", "two_stars", "last"]
+
+    def test_cpp_reference_and_pointer_returns(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "x.cpp"
+        f.write_text("int &ref(int &x) { return x; }\nint *K::ptr() { return 0; }\n")
+        o = astgrep.outline_of(str(f))
+        assert o is not None
+        assert [s.name for s in o.symbols] == ["ref", "K::ptr"]
+
+    def test_macro_expansion_keeps_every_column(self, tmp_path: Path) -> None:
+        f = tmp_path / "m.c"
+        src = "a;\r\n  Py_BEGIN_ALLOW_THREADS\n  Py_END_ALLOW_THREADS x;\n"
+        f.write_bytes(src.encode())
+        out = astgrep._without_statement_macros(str(f))  # pyright: ignore[reportPrivateUsage]
+        assert out is not None
+        assert [len(line) for line in out.split("\n")] == [len(line) for line in src.split("\n")]
+        assert out.split("\n")[1].strip() == "{"
+
+    def test_file_without_macros_is_not_rewritten(self, py_file: Path) -> None:
+        assert astgrep._without_statement_macros(str(py_file)) is None  # pyright: ignore[reportPrivateUsage]
+
+
 class TestFind:
     def test_annotates_hits_with_the_enclosing_definition(
         self, tree: Path, has_rg: bool, has_ast_grep: bool
