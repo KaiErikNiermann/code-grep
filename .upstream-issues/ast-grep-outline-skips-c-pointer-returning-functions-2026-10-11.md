@@ -1,0 +1,50 @@
+# ast-grep: `outline` never lists a C or C++ function that returns a pointer or reference
+
+Upstream: ast-grep (https://github.com/ast-grep/ast-grep), [`crates/outline/src/default_rules/c.yml`](https://github.com/ast-grep/ast-grep/blob/4118186ecc/crates/outline/src/default_rules/c.yml) (`c-function`) and `cpp.yml` (`cpp-function`). No existing issue found (searched "outline pointer"). The last change to these rules, [3b5a5eb2b7](https://github.com/ast-grep/ast-grep/commit/3b5a5eb2b7) "fix(outline): capture C/C++ declarator identifier names (#2946)", 2026-10-04, did not cover it.
+
+Seen on: 0.45.3 (Arch package) and the 0.50.0 release binary (2026-10-09, `app-x86_64-unknown-linux-gnu.zip`); the rule is unchanged on main at 4118186ecc (2026-10-07).
+
+## What happens
+
+Both rules require `function_definition` > `declarator: function_declarator`. A pointer or reference return type wraps the `function_declarator` in a `pointer_declarator` / `reference_declarator`, so the rule does not match and the function is silently left out. For `struct s *r(void)` the outline lists the `struct s` instead.
+
+```sh
+printf 'int *p(void) { return 0; }\nint q(void) { return 0; }\nstruct s *r(void) { return 0; }\nint **t(void) { return 0; }\n' > ptr.c
+ast-grep outline ptr.c
+# ptr.c
+# 2: int q(void) { return 0; }
+# 3: struct s
+printf 'int *p() { return 0; }\nint &rr(int &x) { return x; }\nint q() { return 0; }\n' > ptr.cpp
+ast-grep outline ptr.cpp
+# ptr.cpp
+# 3: int q() { return 0; }
+```
+
+In CPython extension code nearly every function returns `PyObject *`; psutil's C sources outline to 206 functions with the default rules and 366 with the supplemental rules below.
+
+Separate, smaller gap in the same file: `cpp.yml` has no rule for a method *defined* inside a class body (`class K { int m() { return 0; } };`), only for declarations (`field_declaration`).
+
+## Local patch
+
+`src/codegrep/outline_rules.yml`, passed to every `ast-grep outline` call with `--outline-rules` (commit `cb0baa3`). It adds `cg-c-pointer-function` and `cg-cpp-pointer-function`, matching one or two pointer/reference wrappers. Drop it once the default rules match through the wrappers; a duplicate match would then list each pointer-returning function twice.
+
+## Suggested fix upstream
+
+Let the declarator chain be traversed instead of requiring a direct child, e.g. in `c-function`:
+
+```yaml
+rule:
+  kind: function_definition
+  has:
+    field: declarator
+    any:
+      - kind: function_declarator
+        has: {field: declarator, pattern: $NAME}
+      - kind: pointer_declarator
+        has:
+          stopBy: {not: {any: [{kind: pointer_declarator}, {kind: function_declarator}]}}
+          kind: function_declarator
+          has: {field: declarator, pattern: $NAME}
+```
+
+Checked on 0.45.3 with `--no-default-outline-rules --outline-rules`: it lists `p`, `q`, `r`, `t` for `int *p(void (*cb)(int))`, `int q(void)`, `struct s *r(void)`, `int **t(void)`, and does not pick up the parameter's `(*cb)` declarator. Add `reference_declarator` for C++ (its inner declarator is an unnamed child, not a `declarator` field). A test with `T *f`, `T **f` and `T &f` alongside the existing ones in `crates/outline/tests/c_family_outline_rules.rs` would hold it.
