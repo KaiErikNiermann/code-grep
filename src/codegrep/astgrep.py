@@ -128,6 +128,13 @@ _STATEMENT_MACRO_RE: Final = re.compile(r"\b(?:" + "|".join(_STATEMENT_MACROS) +
 # ast-grep's outline `language` value -> its `--lang` name, for the C family.
 _C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
 
+# Languages `ast-grep outline` parses but returns no items for (0.45.3), where a
+# `scan` rule on the node kind that defines a symbol recovers a flat outline.
+_OUTLINE_FALLBACK_KIND: Final[dict[str, str]] = {"bash": "function_definition"}
+
+# `name() {` and `function name {`/`function name() {` both start a definition.
+_SHELL_FN_NAME: Final = re.compile(r"(?:function\s+)?([^\s(){]+)")
+
 
 class AstGrepUnavailableError(RuntimeError):
     """Raised when the `ast-grep` binary is not on PATH."""
@@ -249,14 +256,48 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
             stdin_args = [*_OUTLINE_ARGS, *items_mode, "--stdin", "--lang", c_lang]
             reparsed = _outline_records(_run(stdin_args, stdin=source))
             items = jsonio.get_array(jsonio.obj(reparsed[0]), "items") if reparsed else []
-        outlines.append(
-            Outline(
-                file=path,
-                language=language,
-                symbols=tuple(_parse_symbol(jsonio.obj(i), path) for i in items),
+        symbols = tuple(_parse_symbol(jsonio.obj(i), path) for i in items)
+        if not symbols:
+            symbols = _fallback_symbols(path, language)
+        outlines.append(Outline(file=path, language=language, symbols=symbols))
+    return tuple(outlines)
+
+
+def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
+    """Flat symbols from a node-kind rule, for languages `outline` returns nothing for."""
+    lang = language.lower()
+    if (kind := _OUTLINE_FALLBACK_KIND.get(lang)) is None:
+        return ()
+    rule = f"id: symbols\nlanguage: {lang}\nrule:\n  kind: {kind}"
+    out = _run(["scan", "--inline-rules", rule, "--json=stream", "--color", "never", file])
+    symbols: list[Symbol] = []
+    for raw_line in out.splitlines():
+        if not raw_line.strip():
+            continue
+        m = jsonio.obj(jsonio.loads(raw_line))
+        if (name := _SHELL_FN_NAME.match(jsonio.get_str(m, "text"))) is None:
+            continue
+        rng = jsonio.get_obj(m, "range")
+        start = jsonio.get_obj(rng, "start")
+        start_line = jsonio.get_int(start, "line") + 1
+        end_line = jsonio.get_int(jsonio.get_obj(rng, "end"), "line") + 1
+        symbols.append(
+            Symbol(
+                name=name[1],
+                kind=SymbolKind.FUNCTION,
+                raw_kind="function",
+                span=Span(start=start_line, end=max(end_line, start_line)),
+                signature=(_lines(file)[start_line - 1 : start_line] or ("",))[0].strip(),
+                file=file,
+                name_column=_name_column(
+                    file, start_line, name[1], jsonio.get_int(start, "column")
+                ),
+                exported=False,
+                is_import=False,
+                members=(),
             )
         )
-    return tuple(outlines)
+    return tuple(symbols)
 
 
 def _outline_records(out: str) -> list[JsonValue]:

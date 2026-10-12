@@ -27,6 +27,16 @@ class TestOutlineCmd:
         assert "Greeter" in res.stdout
         assert "free_function" in res.stdout
 
+    def test_shell_functions_are_listed(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        script = tmp_path / "run.sh"
+        script.write_text("say() { echo hi; }\nfunction stage_lint {\n  say\n}\n")
+        res = runner.invoke(app, ["outline", str(script)])
+        assert res.exit_code == 0
+        assert "say" in res.stdout
+        assert "stage_lint" in res.stdout
+        assert "no symbols" not in res.stdout
+
     def test_kind_filter(self, py_file: Path, has_ast_grep: bool) -> None:
         _need(has_ast_grep, "ast-grep")
         res = runner.invoke(app, ["outline", str(py_file), "--kind", "class"])
