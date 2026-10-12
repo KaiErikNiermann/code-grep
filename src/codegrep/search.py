@@ -9,6 +9,7 @@ enclosing definition and LSP-ready coordinates.
 
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 import subprocess
@@ -21,6 +22,8 @@ from typing import Final, Literal
 from codegrep import astgrep, jsonio
 from codegrep.models import ContextLine, Hit, Outline, Symbol
 from codegrep.paths import check_paths
+
+log = logging.getLogger(__name__)
 
 TIMEOUT_S: Final = 120
 
@@ -180,8 +183,12 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
     # would miss it: under --json rg prints a well-formed (empty) summary event
     # even when it failed, so an unreadable file or a mid-search I/O error would
     # otherwise be reported as a clean "no matches".
-    if proc.returncode == 2 and not hits:
-        raise RuntimeError(f"ripgrep failed: {proc.stderr.strip()}")
+    if proc.returncode == 2:
+        if not hits:
+            raise RuntimeError(f"ripgrep failed: {proc.stderr.strip()}")
+        # The hits are real, but a path rg could not read was skipped, so the
+        # result may be incomplete; say so rather than pass it off as the whole.
+        log.warning("ripgrep skipped part of the search: %s", proc.stderr.strip())
     if not context:
         return tuple(hits)
     return tuple(_with_context(h, context.get(h.file, {}), opts) for h in hits)
