@@ -23,6 +23,11 @@ from rich.text import Text
 
 from codegrep.models import Diagnostic, Severity
 
+# A file path at the start of a (stripped) line: it may hold spaces, and a
+# Windows drive letter is the one colon it may contain. The tool's own
+# `:line:col` after it is what ends the path, so the match is lazy.
+_FILE: Final = r"(?P<file>(?:[A-Za-z]:)?[^:]+?)"
+
 Parser = Callable[[str], tuple[Diagnostic, ...]]
 
 _SEV: Final[dict[str, Severity]] = {
@@ -46,7 +51,7 @@ def _sev(word: str) -> Severity:
 # location is on the *following* line, which is exactly what a `grep '^error'`
 # throws away -- the single most common filter in the logs (501 occurrences).
 _RUSTC_HEAD: Final = re.compile(r"^(?P<sev>error|warning)(?:\[(?P<code>[A-Z]\d+)\])?: (?P<msg>.*)$")
-_RUSTC_LOC: Final = re.compile(r"^\s*--> (?P<file>[^:]+):(?P<line>\d+):(?P<col>\d+)")
+_RUSTC_LOC: Final = re.compile(rf"^\s*--> {_FILE}:(?P<line>\d+):(?P<col>\d+)")
 
 
 def parse_rustc(text: str) -> tuple[Diagnostic, ...]:
@@ -82,7 +87,7 @@ def parse_rustc(text: str) -> tuple[Diagnostic, ...]:
 # Both the classic `file(12,5): error TS2322: msg` and the pretty
 # `file:12:5 - error TS2322: msg` forms.
 _TSC: Final = re.compile(
-    r"^(?P<file>[^\s(]+?)(?:\((?P<l1>\d+),(?P<c1>\d+)\)|:(?P<l2>\d+):(?P<c2>\d+))\s*[-:]?\s*"
+    r"^(?P<file>[^\s(][^(]*?)(?:\((?P<l1>\d+),(?P<c1>\d+)\)|:(?P<l2>\d+):(?P<c2>\d+))\s*[-:]?\s*"
     r"(?P<sev>error|warning)\s+(?P<code>TS\d+):\s*(?P<msg>.*)$"
 )
 
@@ -144,7 +149,7 @@ def parse_pyright(text: str) -> tuple[Diagnostic, ...]:
 # `warning:` / `error:` heads from being claimed as ruff's.
 _RUFF_CODE: Final = r"(?:(?P<code>[A-Z]+\d+)|(?P<kind>[a-z]+(?:-[a-z]+)+):)"
 _RUFF_CONCISE: Final = re.compile(
-    rf"^(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+):\s+{_RUFF_CODE}\s+(?P<msg>.*)$"
+    rf"^{_FILE}:(?P<line>\d+):(?P<col>\d+):\s+{_RUFF_CODE}\s+(?P<msg>.*)$"
 )
 _RUFF_HEAD: Final = re.compile(rf"^{_RUFF_CODE}\s+(?P<msg>.*)$")
 
@@ -174,7 +179,7 @@ def parse_ruff(text: str) -> tuple[Diagnostic, ...]:
 
 # --- gcc / clang / generic `file:line:col: sev: msg` -------------------------
 _GCC: Final = re.compile(
-    r"^(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+):\s*(?P<sev>error|warning|note|fatal error):\s*(?P<msg>.*)$"
+    rf"^{_FILE}:(?P<line>\d+):(?P<col>\d+):\s*(?P<sev>error|warning|note|fatal error):\s*(?P<msg>.*)$"
 )
 
 
@@ -227,7 +232,7 @@ def parse_ocaml(text: str) -> tuple[Diagnostic, ...]:
 
 # --- pytest ------------------------------------------------------------------
 _PYTEST_FAILED: Final = re.compile(
-    r"^(?P<sev>FAILED|ERROR)\s+(?P<file>[^\s:]+)::(?P<test>\S+)(?:\s+-\s+(?P<msg>.*))?$"
+    r"^(?P<sev>FAILED|ERROR)\s+(?P<file>\S(?:[^:]|:(?!:))*?)::(?P<test>\S+)(?:\s+-\s+(?P<msg>.*))?$"
 )
 
 
@@ -249,7 +254,9 @@ def parse_pytest(text: str) -> tuple[Diagnostic, ...]:
 
 # --- eslint (stylish) --------------------------------------------------------
 # A bare file path on its own line, then indented `12:5  error  msg  rule`.
-_ESLINT_FILE: Final = re.compile(r"^(/|\./|[A-Za-z]:)?[\w./\-]+\.[jt]sx?$")
+# The header is unindented and ends in an extension; eslint lints far more than
+# `.js`/`.ts` (`.mjs`, `.vue`, SvelteKit's `+page.svelte`), and paths hold spaces.
+_ESLINT_FILE: Final = re.compile(r"^\S(?:.*\S)?\.[A-Za-z0-9]+$")
 _ESLINT_MSG: Final = re.compile(
     r"^(?P<line>\d+):(?P<col>\d+)\s+(?P<sev>error|warning)\s+(?P<msg>.+?)(?:\s\s+(?P<rule>[\w\-/@]+))?$"
 )
@@ -260,7 +267,7 @@ def parse_eslint(text: str) -> tuple[Diagnostic, ...]:
     current: str | None = None
     for raw in text.splitlines():
         stripped = raw.strip()
-        if _ESLINT_FILE.match(stripped):
+        if _ESLINT_FILE.match(raw.rstrip()):
             current = stripped
             continue
         if (m := _ESLINT_MSG.match(stripped)) is not None and current:
