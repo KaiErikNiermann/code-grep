@@ -152,29 +152,60 @@ _RUFF_CONCISE: Final = re.compile(
     rf"^{_FILE}:(?P<line>\d+):(?P<col>\d+):\s+{_RUFF_CODE}\s+(?P<msg>.*)$"
 )
 _RUFF_HEAD: Final = re.compile(rf"^{_RUFF_CODE}\s+(?P<msg>.*)$")
+# `--output-format=pylint`: `file:line: [F401] msg`, with no column.
+_RUFF_PYLINT: Final = re.compile(
+    rf"^{_FILE}:(?P<line>\d+): \[(?:(?P<code>[A-Z]+\d+)|(?P<kind>[a-z]+(?:-[a-z]+)+))\]\s+(?P<msg>.*)$"
+)
+# `--output-format=grouped`: an unindented `file:` header, then indented
+# `line:col CODE msg` entries for that file.
+_RUFF_GROUP_FILE: Final = re.compile(r"^(?P<file>\S.*):$")
+_RUFF_GROUP_ENTRY: Final = re.compile(
+    rf"^\s+(?P<line>\d+):(?P<col>\d+)\s+{_RUFF_CODE}\s+(?P<msg>.*)$"
+)
 
 
-def _ruff_diag(code: re.Match[str], loc: re.Match[str]) -> Diagnostic:
+def _ruff_diag(code: re.Match[str], file: str, line: str, col: str | None) -> Diagnostic:
     return Diagnostic(
         tool="ruff",
         severity=Severity.ERROR,
-        file=loc.group("file"),
-        line=int(loc.group("line")),
-        column=int(loc.group("col")),
+        file=file,
+        line=int(line),
+        column=int(col) if col is not None else None,
         code=code.group("code") or code.group("kind"),
         message=code.group("msg").strip(),
     )
 
 
+def _ruff_grouped(raw_lines: list[str]) -> list[Diagnostic]:
+    out: list[Diagnostic] = []
+    current: str | None = None
+    for raw in raw_lines:
+        if header := _RUFF_GROUP_FILE.match(raw):
+            current = header.group("file")
+        elif current is not None and (m := _RUFF_GROUP_ENTRY.match(raw)):
+            out.append(_ruff_diag(m, current, m.group("line"), m.group("col")))
+    return out
+
+
 def parse_ruff(text: str) -> tuple[Diagnostic, ...]:
-    lines = [line.strip() for line in text.splitlines()]
-    concise = [_ruff_diag(m, m) for line in lines if (m := _RUFF_CONCISE.match(line))]
+    raw_lines = text.splitlines()
+    lines = [line.strip() for line in raw_lines]
+    concise = [
+        _ruff_diag(m, m.group("file"), m.group("line"), m.group("col"))
+        for line in lines
+        if (m := _RUFF_CONCISE.match(line))
+    ]
+    pylint = [
+        _ruff_diag(m, m.group("file"), m.group("line"), None)
+        for line in lines
+        if (m := _RUFF_PYLINT.match(line))
+    ]
     full = [
-        _ruff_diag(head, loc)
+        _ruff_diag(head, loc.group("file"), loc.group("line"), loc.group("col"))
         for line, nxt in pairwise(lines)
         if (head := _RUFF_HEAD.match(line)) and (loc := _RUSTC_LOC.match(nxt))
     ]
-    return (*concise, *full)
+    return (*concise, *pylint, *full, *_ruff_grouped(raw_lines))
 
 
 # --- gcc / clang / generic `file:line:col: sev: msg` -------------------------
