@@ -38,6 +38,18 @@ class TestOutlineParsing:
         # This is what makes the emitted position usable as an LSP coordinate.
         assert line[fn.name_column - 1 :].startswith("free_function")
 
+    def test_name_position_skips_substrings_and_finds_a_later_line(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        # GNU style: `b` is absent from the first line except inside `PyObject`.
+        c_file = tmp_path / "m.c"
+        c_file.write_text("PyObject *\nb(PyObject *self) {\n    return NULL;\n}\n")
+        o = astgrep.outline_of(str(c_file))
+        assert o is not None
+        (fn,) = [s for s in o.flat() if s.name == "b"]
+        assert (fn.span.start, fn.position.line, fn.position.character) == (1, 2, 1)
+
     def test_normalises_language_specific_kinds(self, rs_file: Path, has_ast_grep: bool) -> None:
         _need(has_ast_grep, "ast-grep")
         o = astgrep.outline_of(str(rs_file))

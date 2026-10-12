@@ -115,6 +115,7 @@ class Symbol:
     span: Span
     signature: str
     file: str
+    name_line: int
     name_column: int
     exported: bool = False
     is_import: bool = False
@@ -123,7 +124,7 @@ class Symbol:
     @property
     def position(self) -> Position:
         """LSP-ready coordinates for this symbol's identifier."""
-        return Position(file=self.file, line=self.span.start, character=self.name_column)
+        return Position(file=self.file, line=self.name_line, character=self.name_column)
 
     def walk(self) -> tuple[Symbol, ...]:
         """This symbol followed by every descendant, depth-first."""

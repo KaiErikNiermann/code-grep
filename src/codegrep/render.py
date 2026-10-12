@@ -144,7 +144,7 @@ def render_outline(outlines: tuple[Outline, ...], console: Console) -> None:
 def _render_symbols(symbols: tuple[Symbol, ...], console: Console, *, depth: int) -> None:
     for s in symbols:
         pad = "  " * depth
-        loc = f"{s.span.start}:{s.name_column}"
+        loc = f"{s.name_line}:{s.name_column}"
         line = Text(pad)
         line.append(f"{loc:<9}", style="green")
         line.append(f"{_kind(s):<7}", style="magenta")

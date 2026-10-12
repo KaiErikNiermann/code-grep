@@ -15,6 +15,7 @@ def _sym(name: str, start: int, end: int, members: tuple[Symbol, ...] = ()) -> S
         span=Span(start, end),
         signature="",
         file="f.py",
+        name_line=start,
         name_column=5,
         members=members,
     )

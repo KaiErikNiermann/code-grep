@@ -194,19 +194,20 @@ def _lines(file: str) -> tuple[str, ...]:
         return ()
 
 
-def _name_column(file: str, line_1: int, name: str, node_col_0: int) -> int:
-    """1-indexed column of `name` on `line_1`, for LSP positioning.
+def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[int, int]:
+    """1-indexed `(line, column)` of the identifier `name` within `span`, for LSP.
 
-    Falls back to the node's own start column when the identifier is not on the
-    node's first line (a decorated or multi-line signature), which still lands
-    inside the declaration and is good enough for `hover`/`findReferences`.
+    The name must match as a whole identifier, so `b` is not found inside
+    `PyObject`, and it may sit on a later line than the node's start (GNU-style C
+    puts the return type on a line of its own). Falls back to the node's own start
+    when the name is not in the span, which still lands inside the declaration.
     """
-    src = _lines(file)
-    if 0 < line_1 <= len(src) and name:
-        idx = src[line_1 - 1].find(name)
-        if idx >= 0:
-            return idx + 1
-    return node_col_0 + 1
+    if name:
+        pattern = re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])")
+        for line_1, text in enumerate(_lines(file)[span.start - 1 : span.end], span.start):
+            if m := pattern.search(text):
+                return line_1, m.start() + 1
+    return span.start, node_col_0 + 1
 
 
 def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
@@ -217,14 +218,17 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     end_line = jsonio.get_int(end, "line") + 1
     name = jsonio.get_str(raw, "name")
     raw_kind = jsonio.get_str(raw, "symbolType", "other")
+    span = Span(start=start_line, end=max(end_line, start_line))
+    name_line, name_column = _name_position(file, span, name, jsonio.get_int(start, "column"))
     return Symbol(
         name=name,
         kind=_KIND_MAP.get(raw_kind, SymbolKind.OTHER),
         raw_kind=raw_kind,
-        span=Span(start=start_line, end=max(end_line, start_line)),
+        span=span,
         signature=jsonio.get_str(raw, "signature").strip(),
         file=file,
-        name_column=_name_column(file, start_line, name, jsonio.get_int(start, "column")),
+        name_line=name_line,
+        name_column=name_column,
         exported=jsonio.get_bool(raw, "isExported"),
         is_import=jsonio.get_bool(raw, "isImport"),
         members=tuple(_parse_symbol(jsonio.obj(m), file) for m in jsonio.get_array(raw, "members")),
@@ -281,17 +285,20 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
         start = jsonio.get_obj(rng, "start")
         start_line = jsonio.get_int(start, "line") + 1
         end_line = jsonio.get_int(jsonio.get_obj(rng, "end"), "line") + 1
+        span = Span(start=start_line, end=max(end_line, start_line))
+        name_line, name_column = _name_position(
+            file, span, name[1], jsonio.get_int(start, "column")
+        )
         symbols.append(
             Symbol(
                 name=name[1],
                 kind=SymbolKind.FUNCTION,
                 raw_kind="function",
-                span=Span(start=start_line, end=max(end_line, start_line)),
+                span=span,
                 signature=(_lines(file)[start_line - 1 : start_line] or ("",))[0].strip(),
                 file=file,
-                name_column=_name_column(
-                    file, start_line, name[1], jsonio.get_int(start, "column")
-                ),
+                name_line=name_line,
+                name_column=name_column,
                 exported=False,
                 is_import=False,
                 members=(),
