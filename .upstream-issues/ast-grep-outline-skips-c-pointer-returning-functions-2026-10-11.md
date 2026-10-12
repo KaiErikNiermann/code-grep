@@ -48,3 +48,29 @@ rule:
 ```
 
 Checked on 0.45.3 with `--no-default-outline-rules --outline-rules`: it lists `p`, `q`, `r`, `t` for `int *p(void (*cb)(int))`, `int q(void)`, `struct s *r(void)`, `int **t(void)`, and does not pick up the parameter's `(*cb)` declarator. Add `reference_declarator` for C++ (its inner declarator is an unnamed child, not a `declarator` field). A test with `T *f`, `T **f` and `T &f` alongside the existing ones in `crates/outline/tests/c_family_outline_rules.rs` would hold it.
+
+## Update 2026-10-12: two more shapes, and the inline-method gap patched
+
+Rechecked on main at ea5546303f (2026-10-11) and the 0.50.0 release: `c-function`, `cpp-function` and `cpp-member-method` are unchanged.
+
+Two more declarator shapes are mis-handled by the same rules:
+
+```sh
+printf 'static int ***triple(void) { return 0; }\nint (*get_handler(int k))(int) { return 0; }\n' > more.c
+ast-grep outline --json=compact more.c | python3 -c 'import json,sys; print([i["name"] for r in json.load(sys.stdin) for i in r["items"]])'
+# ['(*get_handler(int k))']
+```
+
+- Three or more pointer levels (`T ***f`) are missed. The first local patch matched only one or two levels.
+- A function that returns a function pointer does match `c-function`, because its outermost declarator is a `function_declarator`. But that declarator's `declarator` field is a `parenthesized_declarator`, so `pattern: $NAME` captures `(*get_handler(int k))` as the name. Looking up `get_handler` by name then fails.
+
+The inline-method gap noted above, repro:
+
+```sh
+printf 'struct C {\n  int plain() { return 1; }\n  int *ptr() { return 0; }\n};\n' > s.cpp
+ast-grep outline s.cpp
+# s.cpp
+# 1: struct C {
+```
+
+The local patch now covers all three. `outline_rules.yml` matches any depth of pointer/reference wrappers (`stopBy: {kind: function_declarator}`) and adds `cg-cpp-inline-method` (role `member`, `parentRuleIds: [cpp-class, cpp-struct]`, `kind: function_definition`). `_parse_symbol` in `src/codegrep/astgrep.py` takes the identifier out of a parenthesized name. That last one cannot be done with a supplemental rule, since the default rule claims the node first. Upstream, `c-function`/`cpp-function` could require `has: {field: declarator, kind: identifier}` (or `field_identifier`/`qualified_identifier` for C++), and a separate rule could reach the identifier through `parenthesized_declarator`.

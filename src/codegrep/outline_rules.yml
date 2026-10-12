@@ -4,7 +4,10 @@
 # `function_definition` whose declarator is a `function_declarator`. A function that
 # returns a pointer or a C++ reference wraps that in a `pointer_declarator` or
 # `reference_declarator`, so `PyObject *f(void)` or `int &g()` is missing from the
-# outline. These rules match one or two such wrappers (`T *f`, `T **f`, `T *&f`).
+# outline. These rules match any depth of such wrappers (`T *f`, `T ***f`,
+# `const char *const *f`, `T *&f`): the search descends through the wrappers and
+# stops at the first `function_declarator`, which is the function's own, since a
+# parameter's declarators sit inside it.
 id: cg-c-pointer-function
 language: C
 role: item
@@ -15,20 +18,12 @@ rule:
     field: declarator
     kind: pointer_declarator
     has:
-      field: declarator
-      any:
-        - kind: function_declarator
-          has: {field: declarator, pattern: $NAME}
-        - kind: pointer_declarator
-          has:
-            field: declarator
-            kind: function_declarator
-            has: {field: declarator, pattern: $NAME}
+      stopBy: {kind: function_declarator}
+      kind: function_declarator
+      has: {field: declarator, kind: identifier, pattern: $NAME}
 name: $NAME
 isExported: true
 ---
-# `reference_declarator` holds its inner declarator as an unnamed child, so the
-# C++ rule matches children by kind rather than by the `declarator` field.
 id: cg-cpp-pointer-function
 language: Cpp
 role: item
@@ -39,12 +34,26 @@ rule:
     field: declarator
     any: [{kind: pointer_declarator}, {kind: reference_declarator}]
     has:
-      any:
-        - kind: function_declarator
-          has: {field: declarator, pattern: $NAME}
-        - any: [{kind: pointer_declarator}, {kind: reference_declarator}]
-          has:
-            kind: function_declarator
-            has: {field: declarator, pattern: $NAME}
+      stopBy: {kind: function_declarator}
+      kind: function_declarator
+      has: {field: declarator, pattern: $NAME}
 name: $NAME
 isExported: true
+---
+# The default `cpp-member-method` rule matches a method *declaration* in a class body
+# (`int f();`, a `field_declaration`), not one defined inline (`int f() { ... }`, a
+# `function_definition`), so a class written header-style lists none of its methods.
+id: cg-cpp-inline-method
+language: Cpp
+role: member
+parentRuleIds: [cpp-class, cpp-struct]
+symbolType: method
+rule:
+  kind: function_definition
+  has:
+    field: declarator
+    stopBy: {kind: function_declarator}
+    kind: function_declarator
+    has: {field: declarator, pattern: $NAME}
+name: $NAME
+isPublic: false

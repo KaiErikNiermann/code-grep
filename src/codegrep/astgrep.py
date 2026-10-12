@@ -152,6 +152,11 @@ _SHEBANG_LANG: Final[dict[str, str]] = {
     "php": "php",
 }
 
+# ast-grep's default C/C++ rule names a function that returns a function pointer,
+# `int (*get_handler(int k))(int)`, by its whole parenthesized declarator; the
+# identifier inside it is the name.
+_PAREN_DECLARATOR_NAME: Final = re.compile(r"^[(\s*&]+([A-Za-z_]\w*)\s*\(")
+
 # `name() {` and `function name {`/`function name() {` both start a definition.
 _SHELL_FN_NAME: Final = re.compile(r"(?:function\s+)?([^\s(){]+)")
 
@@ -241,6 +246,8 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     start_line = jsonio.get_int(start, "line") + 1  # ast-grep JSON is 0-indexed
     end_line = jsonio.get_int(end, "line") + 1
     name = jsonio.get_str(raw, "name")
+    if paren := _PAREN_DECLARATOR_NAME.match(name):
+        name = paren[1]
     raw_kind = jsonio.get_str(raw, "symbolType", "other")
     span = Span(start=start_line, end=max(end_line, start_line))
     name_line, name_column = _name_position(file, span, name, jsonio.get_int(start, "column"))
