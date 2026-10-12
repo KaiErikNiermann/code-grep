@@ -9,6 +9,7 @@ enclosing definition and LSP-ready coordinates.
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import shutil
@@ -17,6 +18,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from itertools import chain
+from pathlib import Path
 from typing import Final, Literal
 
 from codegrep import astgrep, jsonio
@@ -251,10 +253,55 @@ def annotate(hits: tuple[Hit, ...], *, workers: int = 8) -> tuple[Hit, ...]:
 
 
 def _enclosing(hit: Hit, outline: Outline) -> Symbol | None:
-    """The definition a hit belongs to; for a decorator line, the one it decorates."""
+    """The definition a hit belongs to; for a decorator line, the one it decorates.
+
+    Some grammars (TypeScript classes) already start a definition's span at its
+    decorators, and a field can carry its decorator on its own line; both are
+    the enclosing symbol already, so the forward search is only for a decorator
+    that sits above the span it belongs to.
+    """
+    inner = outline.enclosing(hit.line)
     if hit.text.lstrip().startswith(_DECORATOR_PREFIXES):
-        return outline.following(hit.line)
-    return outline.enclosing(hit.line)
+        start: int | None = hit.line
+    else:
+        starts = frozenset(s.span.start for s in outline.flat())
+        start = _decorator_start(_file_lines(hit.file), hit.line, starts)
+    if start is None or (inner is not None and inner.span.start == start):
+        return inner
+    return outline.following(hit.line, within=inner) or inner
+
+
+# How far up a continuation line looks for the `@`/`#[` that opened it.
+_DECORATOR_LOOKBACK: Final = 40
+
+
+def _decorator_start(lines: tuple[str, ...], line: int, starts: frozenset[int]) -> int | None:
+    """The line a multi-line decorator opened on, if `line` is a continuation of one.
+
+    Bracket depth is counted naively (brackets in strings count too), which is
+    enough for the argument lists decorators and attributes actually carry. The
+    walk stops at a line where a definition starts, so the open `(` of a
+    multi-line `def f(` signature is not taken for a decorator's.
+    """
+    depth = 0
+    for n in range(line - 1, max(line - _DECORATOR_LOOKBACK, 1) - 1, -1):
+        text = lines[n - 1].strip() if n <= len(lines) else ""
+        if not text:
+            return None
+        depth += sum(text.count(c) for c in "([{") - sum(text.count(c) for c in ")]}")
+        if text.startswith(_DECORATOR_PREFIXES):
+            return n if depth > 0 else None
+        if n in starts:
+            return None
+    return None
+
+
+@functools.cache
+def _file_lines(file: str) -> tuple[str, ...]:
+    try:
+        return tuple(Path(file).read_text(errors="replace").splitlines())
+    except OSError:
+        return ()
 
 
 def _safe_outline(file: str) -> Outline | None:

@@ -158,14 +158,20 @@ class Outline:
                 best = s
         return best
 
-    def following(self, line: int) -> Symbol | None:
-        """The first symbol that starts after `line`, or None.
+    def following(self, line: int, *, within: Symbol | None = None) -> Symbol | None:
+        """The first symbol that starts after `line` (inside `within`, if given), or None.
 
         A decorator or attribute line sits above the span `ast-grep` reports for
         the definition it belongs to, so `enclosing` misses it (or returns the
         surrounding class); the definition it decorates is the next one to start.
+        `within` keeps a dangling decorator at the end of a class from reaching
+        past the class to whatever is defined after it.
         """
-        later = [s for s in self.flat() if s.span.start > line]
+        later = [
+            s
+            for s in self.flat()
+            if s.span.start > line and (within is None or within.span.contains(s.span.start))
+        ]
         return min(later, key=lambda s: s.span.start, default=None)
 
 
