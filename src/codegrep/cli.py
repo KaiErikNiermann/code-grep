@@ -166,23 +166,28 @@ def find_cmd(
         list[str] | None, typer.Option("--glob", "-g", help="Extra ripgrep glob (repeatable).")
     ] = None,
     after_context: Annotated[
-        int | None, typer.Option("--after-context", "-A", help="Show N lines after each match.")
+        int | None,
+        typer.Option("--after-context", "-A", min=0, help="Show N lines after each match."),
     ] = None,
     before_context: Annotated[
-        int | None, typer.Option("--before-context", "-B", help="Show N lines before each match.")
+        int | None,
+        typer.Option("--before-context", "-B", min=0, help="Show N lines before each match."),
     ] = None,
     context: Annotated[
-        int, typer.Option("--context", "-C", help="Show N lines around each match.")
+        int, typer.Option("--context", "-C", min=0, help="Show N lines around each match.")
     ] = 0,
     ignore_case: Annotated[
         bool, typer.Option("--ignore-case", "-i", help="Case-insensitive.")
     ] = False,
     fixed: Annotated[
-        bool, typer.Option("--fixed", "-F", help="Literal string, not a regex.")
+        bool, typer.Option("--fixed", "--fixed-strings", "-F", help="Literal string, not a regex.")
     ] = False,
-    word: Annotated[bool, typer.Option("--word", "-W", help="Match whole words only.")] = False,
+    word: Annotated[
+        bool,
+        typer.Option("--word", "--word-regexp", "-W", "-w", help="Match whole words only."),
+    ] = False,
     max_count: Annotated[
-        int | None, typer.Option("--max-count", "-m", help="Cap matches per file.")
+        int | None, typer.Option("--max-count", "-m", min=1, help="Cap matches per file.")
     ] = None,
     hidden: Annotated[bool, typer.Option("--hidden", help="Search hidden files too.")] = False,
     bare: Annotated[bool, typer.Option("--bare", help="Skip symbol annotation (faster).")] = False,
