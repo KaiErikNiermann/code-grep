@@ -10,6 +10,7 @@ model in `models.py`, and locate the identifier column that the LSP tool needs.
 from __future__ import annotations
 
 import functools
+import os
 import re
 import shutil
 import subprocess
@@ -132,6 +133,25 @@ _C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
 # `scan` rule on the node kind that defines a symbol recovers a flat outline.
 _OUTLINE_FALLBACK_KIND: Final[dict[str, str]] = {"bash": "function_definition"}
 
+# Interpreter (from a `#!` line, version digits dropped) -> `--lang`, for a file
+# whose name gives ast-grep nothing to infer a language from, as is usual for an
+# executable in `bin/`.
+_SHEBANG_LANG: Final[dict[str, str]] = {
+    "sh": "bash",
+    "bash": "bash",
+    "dash": "bash",
+    "ksh": "bash",
+    "zsh": "bash",
+    "python": "python",
+    "pypy": "python",
+    "node": "javascript",
+    "deno": "typescript",
+    "bun": "typescript",
+    "ruby": "ruby",
+    "lua": "lua",
+    "php": "php",
+}
+
 # `name() {` and `function name {`/`function name() {` both start a definition.
 _SHELL_FN_NAME: Final = re.compile(r"(?:function\s+)?([^\s(){]+)")
 
@@ -142,6 +162,10 @@ class AstGrepUnavailableError(RuntimeError):
 
 class UnsupportedLanguageError(RuntimeError):
     """Raised for a language ast-grep has no grammar for."""
+
+
+class UnparseableFileError(UnsupportedLanguageError):
+    """Raised when a file named explicitly is in no language ast-grep can infer."""
 
 
 def binary() -> str:
@@ -250,21 +274,74 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
         args += ["--lang", lang]
     # `--stdin` input counts as a file, so a re-parse asks for a directory's view.
     items_mode = ["--items", "exports"] if any(Path(p).is_dir() for p in paths) else []
-    outlines: list[Outline] = []
-    for record in _outline_records(_run([*args, *paths])):
-        entry = jsonio.obj(record)
-        path = jsonio.get_str(entry, "path")
-        language = jsonio.get_str(entry, "language")
-        items = jsonio.get_array(entry, "items")
-        if (c_lang := _C_FAMILY.get(language)) and (source := _without_statement_macros(path)):
-            stdin_args = [*_OUTLINE_ARGS, *items_mode, "--stdin", "--lang", c_lang]
-            reparsed = _outline_records(_run(stdin_args, stdin=source))
-            items = jsonio.get_array(jsonio.obj(reparsed[0]), "items") if reparsed else []
-        symbols = tuple(_parse_symbol(jsonio.obj(i), path) for i in items)
-        if not symbols:
-            symbols = _fallback_symbols(path, language)
-        outlines.append(Outline(file=path, language=language, symbols=symbols))
+    outlines = [
+        _outline_of_record(jsonio.obj(r), items_mode)
+        for r in _outline_records(_run([*args, *paths]))
+    ]
+    # ast-grep silently skips a file whose name does not tell it the language, so
+    # a file named explicitly but missing from the result was never parsed at all.
+    parsed = {os.path.normpath(o.file) for o in outlines}
+    outlines.extend(
+        _outline_by_content(p, lang)
+        for p in paths
+        if Path(p).is_file() and os.path.normpath(p) not in parsed
+    )
     return tuple(outlines)
+
+
+def _outline_of_record(entry: JsonObject, items_mode: list[str]) -> Outline:
+    path = jsonio.get_str(entry, "path")
+    language = jsonio.get_str(entry, "language")
+    items = jsonio.get_array(entry, "items")
+    if (c_lang := _C_FAMILY.get(language)) and (source := _without_statement_macros(path)):
+        stdin_args = [*_OUTLINE_ARGS, *items_mode, "--stdin", "--lang", c_lang]
+        reparsed = _outline_records(_run(stdin_args, stdin=source))
+        items = jsonio.get_array(jsonio.obj(reparsed[0]), "items") if reparsed else []
+    return _outline_from_items(path, language, items)
+
+
+def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
+    symbols = tuple(_parse_symbol(jsonio.obj(i), path) for i in items)
+    return Outline(
+        file=path, language=language, symbols=symbols or _fallback_symbols(path, language)
+    )
+
+
+def _outline_by_content(path: str, lang: str | None) -> Outline:
+    """Outline a file ast-grep skipped, in the language its `#!` line names."""
+    if (guessed := lang or _shebang_language(path)) is None or (source := _source(path)) is None:
+        raise UnparseableFileError(
+            f"cannot outline {path}: ast-grep does not recognise its language. "
+            "Pass --lang to name it."
+        )
+    records = _outline_records(_run([*_OUTLINE_ARGS, "--stdin", "--lang", guessed], stdin=source))
+    entry = jsonio.obj(records[0]) if records else {}
+    language = jsonio.get_str(entry, "language", guessed)
+    return _outline_from_items(path, language, jsonio.get_array(entry, "items"))
+
+
+def _shebang_language(file: str) -> str | None:
+    """`--lang` for the interpreter a `#!` line names, e.g. `#!/usr/bin/env -S python3 -u`."""
+    try:
+        with Path(file).open("rb") as fh:
+            first = fh.readline(256)
+    except OSError:
+        return None
+    if not first.startswith(b"#!"):
+        return None
+    words = first[2:].decode(errors="replace").split()
+    if words and Path(words[0]).name == "env":
+        words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+    if not words:
+        return None
+    return _SHEBANG_LANG.get(re.sub(r"[\d.]+$", "", Path(words[0]).name))
+
+
+def _source(file: str) -> str | None:
+    try:
+        return Path(file).read_text(encoding="utf-8", newline="")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
@@ -272,8 +349,15 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
     lang = language.lower()
     if (kind := _OUTLINE_FALLBACK_KIND.get(lang)) is None:
         return ()
+    if (source := _source(file)) is None:
+        return ()
     rule = f"id: symbols\nlanguage: {lang}\nrule:\n  kind: {kind}"
-    out = _run(["scan", "--inline-rules", rule, "--json=stream", "--color", "never", file])
+    # By content, not path: given a path, ast-grep skips a file whose extension
+    # is not its language's, such as an extensionless script outlined with --lang.
+    out = _run(
+        ["scan", "--inline-rules", rule, "--json=stream", "--color", "never", "--stdin"],
+        stdin=source,
+    )
     symbols: list[Symbol] = []
     for raw_line in out.splitlines():
         if not raw_line.strip():
