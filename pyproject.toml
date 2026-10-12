@@ -27,6 +27,8 @@ xenon = "^0.9.3"
 
 [tool.ruff]
 src = ["src", "tests"]
+# Sample sources for the tests, deliberately broken or foreign-style.
+extend-exclude = ["tests/fixtures"]
 target-version = "py313"
 line-length = 100
 
@@ -38,7 +40,7 @@ known-first-party = ["codegrep"]
 
 [tool.pyright]
 include = ["src/codegrep", "tests"]
-exclude = ["**/__pycache__"]
+exclude = ["**/__pycache__", "tests/fixtures"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 

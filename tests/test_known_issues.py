@@ -1,0 +1,538 @@
+"""Regression fixtures for every entry in `known-issues.md`, and the cases next to them.
+
+Each class is named for the issue it guards. Beyond the issue's own repro, each
+also pins the adjacent shapes found by stress-testing the fix: the other spellings,
+path shapes, line endings and grammar forms the same bug would have reached.
+Sample sources live in `tests/fixtures/`; captured tool output is used verbatim.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from codegrep import astgrep, search
+from codegrep.cli import run
+from codegrep.diagnostics import PARSERS, parse_all
+from codegrep.models import Hit, Outline
+from codegrep.search import SearchOptions
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _need(flag: bool, name: str) -> None:
+    if not flag:
+        pytest.skip(f"{name} not installed")
+
+
+def _cg(
+    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> tuple[int, str, str]:
+    """Run the real entry point; return (exit code, stdout, stderr)."""
+    monkeypatch.setattr(sys, "argv", ["cg", *args])
+    try:
+        run()
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 0
+    else:
+        code = 0
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def _outline(path: Path, lang: str | None = None) -> Outline:
+    (o,) = astgrep.outline((str(path),), lang=lang)
+    return o
+
+
+def _names(o: Outline) -> list[str]:
+    return [s.name for s in o.flat()]
+
+
+# --- 1. `cg find` validates its paths --------------------------------------------
+
+
+class TestIssue1FindPaths:
+    @pytest.mark.parametrize("order", ["missing_last", "missing_first"])
+    def test_one_missing_path_among_real_ones_is_still_an_error(
+        self,
+        order: str,
+        tree: Path,
+        tmp_path: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        paths = [str(tree), str(tmp_path / "nope")]
+        if order == "missing_first":
+            paths.reverse()
+        code, _, err = _cg(["find", "free_function", *paths], monkeypatch, capsys)
+        assert code == 2
+        assert "no such path" in err
+
+    def test_broken_symlink_is_a_missing_path(
+        self,
+        tmp_path: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        link = tmp_path / "broken"
+        link.symlink_to(tmp_path / "nowhere")
+        code, _, err = _cg(["find", "x", str(link)], monkeypatch, capsys)
+        assert code == 2
+        assert "no such path" in err
+
+    def test_existing_empty_directory_is_no_matches_not_an_error(
+        self,
+        tmp_path: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        (tmp_path / "empty").mkdir()
+        code, out, _ = _cg(["find", "x", str(tmp_path / "empty")], monkeypatch, capsys)
+        assert (code, out.strip()) == (1, "no matches")
+
+    @pytest.fixture
+    def locked(self, tree: Path) -> Iterator[Path]:
+        if os.geteuid() == 0:
+            pytest.skip("root reads a mode-000 directory anyway")
+        d = tree / "locked"
+        d.mkdir()
+        (d / "c.py").write_text("def free_function(): ...\n")
+        d.chmod(0)
+        yield d
+        d.chmod(0o755)
+
+    @pytest.mark.usefixtures("locked")
+    def test_unreadable_subdirectory_with_other_hits_warns(
+        self, tree: Path, has_rg: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # rg exits 2 but still reports the readable hits; dropping its complaint
+        # would pass a partial result off as the whole one.
+        _need(has_rg, "rg")
+        with caplog.at_level(logging.WARNING, logger="codegrep"):
+            hits = search.raw_hits("free_function", (str(tree),), SearchOptions())
+        assert hits
+        assert any("Permission denied" in r.getMessage() for r in caplog.records)
+
+    def test_unreadable_directory_alone_is_an_error(self, locked: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        with pytest.raises(RuntimeError, match="ripgrep failed"):
+            search.raw_hits("free_function", (str(locked),), SearchOptions())
+
+
+# --- 2. BRE habits get a hint, and only when they should -------------------------
+
+
+class TestIssue2RegexHint:
+    @pytest.mark.parametrize(
+        ("pattern", "names"),
+        [(r"zzz\|yyy", r"\|"), (r"zz\(z\)", r"\("), (r"z\{2\}", r"\{"), (r"z\+", r"\+")],
+    )
+    def test_each_bre_escape_is_named(
+        self,
+        pattern: str,
+        names: str,
+        tree: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        code, _, err = _cg(["find", pattern, str(tree)], monkeypatch, capsys)
+        assert code == 1
+        assert names in err
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            # `\\|` is an escaped backslash and then a real alternation.
+            [r"zzz\\|yyy"],
+            # A literal search asked for the backslash on purpose.
+            [r"zzz\|", "--fixed"],
+            [r"zzz\|", "-F"],
+        ],
+    )
+    def test_no_hint_when_the_escape_is_not_a_bre_habit(
+        self,
+        args: list[str],
+        tree: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        _, _, err = _cg(["find", args[0], str(tree), *args[1:]], monkeypatch, capsys)
+        assert err == ""
+
+
+# --- 3. ruff output, in every format and path shape ------------------------------
+
+# What all of ruff's formats report for `tests/fixtures/diagnostics/ruff-*.txt`,
+# captured from ruff 0.16.6 on a file under a directory with a space in its name.
+RUFF_EXPECTED = {
+    ("my dir/bait.py", 1, 1, "I001"),
+    ("my dir/bait.py", 1, 8, "F401"),
+    ("my dir/bait.py", 3, 12, "F821"),
+    ("syn.py", 1, 7, "invalid-syntax"),
+    ("syn.py", 1, 8, "invalid-syntax"),
+}
+
+
+class TestIssue3RuffFormats:
+    @pytest.mark.parametrize("fmt", ["full", "concise", "grouped", "full-colour"])
+    @pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+    def test_every_format_yields_every_diagnostic(self, fmt: str, eol: str) -> None:
+        text = (FIXTURES / "diagnostics" / f"ruff-{fmt}.txt").read_text().replace("\n", eol)
+        diags = parse_all(text)
+        assert {(d.file, d.line, d.column, d.code) for d in diags} == RUFF_EXPECTED
+        assert {d.tool for d in diags} == {"ruff"}
+
+    @pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+    def test_pylint_format_has_no_column(self, eol: str) -> None:
+        text = (FIXTURES / "diagnostics" / "ruff-pylint.txt").read_text().replace("\n", eol)
+        diags = parse_all(text)
+        assert {(d.file, d.line, d.code) for d in diags} == {
+            (f, line, code) for f, line, _, code in RUFF_EXPECTED
+        }
+        assert {d.column for d in diags} == {None}
+
+
+# One diagnostic per tool, with `{p}` where the file path goes, reported at line 3
+# (cargo at line 71). Every parser must survive every path shape below.
+PARSER_SAMPLES = {
+    "cargo": "error[E0308]: mismatched types\n  --> {p}:71:4\n",
+    "tsc": "{p}(3,5): error TS2322: Type 'x' is not assignable.\n",
+    "pyright": '  {p}:3:12 - error: "NOPE" is not defined (reportUndefinedVariable)\n',
+    "ruff": "{p}:3:12: F821 Undefined name `NOPE`\n",
+    "cc": "{p}:3:12: error: expected ';' before '}}' token\n",
+    "ocaml": 'File "{p}", line 3, characters 4-9:\nError: Unbound value x\n',
+    "pytest": "FAILED {p}::test_x - AssertionError: boom\n",
+    "eslint": "{p}\n  3:12  error  'x' is not defined  no-undef\n",
+}
+PATH_SHAPES = {
+    "plain": "src/m.ts",
+    "space": "my dir/m.ts",
+    "drive": "C:\\proj\\m.ts",
+    "dotslash": "./src/m.ts",
+}
+
+
+class TestIssue3PathShapes:
+    @pytest.mark.parametrize("tool", sorted(PARSER_SAMPLES))
+    @pytest.mark.parametrize("shape", sorted(PATH_SHAPES))
+    @pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+    def test_parser_keeps_the_whole_path(self, tool: str, shape: str, eol: str) -> None:
+        path = PATH_SHAPES[shape]
+        text = PARSER_SAMPLES[tool].format(p=path).replace("\n", eol)
+        # Through `parse_all`, as `cg errors -t TOOL` runs it, so input cleanup counts.
+        (d,) = parse_all(text, tool=tool)
+        assert d.file == path
+        if tool != "pytest":
+            assert d.line == (71 if tool == "cargo" else 3)
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            "/abs/src/a.mjs",
+            "/abs/src/a.cjs",
+            "/abs/src/a.mts",
+            "/abs/src/App.vue",
+            "/abs/src/routes/+page.svelte",
+            "/abs/src/[id]/a.ts",
+        ],
+    )
+    def test_eslint_header_is_any_linted_file(self, header: str) -> None:
+        (d,) = PARSERS["eslint"](f"{header}\n  3:12  error  x is not defined  no-undef\n")
+        assert (d.file, d.line, d.code) == (header, 3, "no-undef")
+
+
+# --- 4. ripgrep's own flag spellings ---------------------------------------------
+
+
+class TestIssue4FindFlags:
+    @pytest.mark.parametrize("flag", ["--fixed", "--fixed-strings", "-F"])
+    def test_fixed_string_spellings(
+        self,
+        flag: str,
+        tmp_path: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        (tmp_path / "a.txt").write_text("call foo(x)\n")
+        code, out, _ = _cg(["find", flag, "foo(", str(tmp_path)], monkeypatch, capsys)
+        assert code == 0
+        assert "call foo(x)" in out
+
+    @pytest.mark.parametrize("flag", ["--word", "--word-regexp", "-W", "-w"])
+    def test_whole_word_spellings(
+        self,
+        flag: str,
+        tmp_path: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        (tmp_path / "a.txt").write_text("food\nfoo bar\n")
+        code, out, _ = _cg(["find", flag, "foo", str(tmp_path)], monkeypatch, capsys)
+        assert code == 0
+        assert "foo bar" in out
+        assert "food" not in out
+
+    @pytest.mark.parametrize("args", [["-A", "-1"], ["-B", "-1"], ["-C", "-1"], ["-m", "0"]])
+    def test_nonsense_counts_are_usage_errors(
+        self,
+        args: list[str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        code, _, err = _cg(["find", "x", str(tmp_path), *args], monkeypatch, capsys)
+        assert code == 2
+        assert "range" in err
+
+    def test_context_does_not_leak_across_files(self, tmp_path: Path, has_rg: bool) -> None:
+        _need(has_rg, "rg")
+        (tmp_path / "a.txt").write_text("x = 1\nhit\n")
+        (tmp_path / "b.txt").write_text("hit\ny\n")
+        opts = SearchOptions(before_context=2, after_context=2)
+        hits = {h.file: h for h in search.find("hit", (str(tmp_path),), opts, annotated=False)}
+        a, b = hits[str(tmp_path / "a.txt")], hits[str(tmp_path / "b.txt")]
+        assert ([c.text for c in a.before], a.after) == (["x = 1"], ())
+        assert (b.before, [c.text for c in b.after]) == ((), ["y"])
+
+
+# --- 6. shell outlines, whatever the file is called ------------------------------
+
+SHELL_FUNCTIONS = [
+    "plain",
+    "kw",
+    "kw_paren",
+    "my-dash",
+    "ns::colon",
+    "sub_shell",
+    "outer",
+    "inner",
+    "spaced",
+]
+
+
+class TestIssue6ShellOutline:
+    def test_every_definition_form_is_listed(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(FIXTURES / "shell" / "forms.sh")
+        # `fake() {...}` inside a heredoc is text, not a function.
+        assert _names(o) == SHELL_FUNCTIONS
+
+    def test_spans_cover_multi_line_bodies(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        spans = {
+            s.name: (s.span.start, s.span.end)
+            for s in _outline(FIXTURES / "shell" / "forms.sh").flat()
+        }
+        assert spans["outer"] == (8, 11)
+        assert spans["spaced"] == (15, 17)
+
+    @pytest.mark.parametrize("lang", [None, "bash"])
+    def test_extensionless_script_is_outlined_by_its_shebang(
+        self, lang: str | None, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(FIXTURES / "shell" / "bin-script", lang=lang)
+        assert o.language == "Bash"
+        assert _names(o) == SHELL_FUNCTIONS
+
+    def test_env_dash_s_shebang_with_versioned_interpreter(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(FIXTURES / "shell" / "py-tool")
+        assert (o.language, _names(o)) == ("Python", ["go"])
+
+    def test_unrecognised_file_named_explicitly_is_an_error_not_empty(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        notes = FIXTURES / "shell" / "notes.txt"
+        code, out, err = _cg(["outline", str(notes)], monkeypatch, capsys)
+        assert code == 2
+        assert "does not recognise" in err
+        assert "no symbols" not in out
+
+    def test_unrecognised_file_inside_a_directory_is_skipped(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        outlines = astgrep.outline((str(FIXTURES / "shell"),))
+        assert all(not o.file.endswith("notes.txt") for o in outlines)
+
+    def test_show_by_name_in_an_extensionless_script(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        target = f"{FIXTURES / 'shell' / 'bin-script'}@outer"
+        code, out, _ = _cg(["show", target], monkeypatch, capsys)
+        assert code == 0
+        assert "inner() { echo g; }" in out
+
+
+# --- 7. decorator and attribute lines name what they decorate --------------------
+
+DECORATOR_CASES = [
+    # (fixture, line, expected enclosing symbol or None)
+    ("deco.py", 4, "handler"),  # first of a stack
+    ("deco.py", 5, "handler"),  # second of a stack, opening a call
+    ("deco.py", 6, "handler"),  # continuation line of that call
+    ("deco.py", 8, "handler"),  # its closing paren
+    ("deco.py", 15, "p"),  # method decorator inside a class
+    ("deco.py", 19, "s"),
+    ("deco.py", 24, "D"),  # class decorator
+    ("deco.py", 29, None),  # dangling decorator at end of file
+    ("deco.rs", 1, None),  # inner attribute belongs to the module, not the next item
+    ("deco.rs", 3, "S"),  # multi-line derive
+    ("deco.rs", 4, "S"),
+    ("deco.rs", 6, "S"),
+    ("deco.rs", 9, "tests"),
+    ("deco.rs", 11, "t"),  # attribute inside a module
+    ("deco.ts", 1, "Comp"),  # TS class spans already include their decorators
+    ("deco.ts", 2, "Comp"),
+    ("deco.ts", 3, "Comp"),
+    ("deco.ts", 5, "name"),  # decorator on the field's own line
+    ("deco.ts", 6, "onClick"),
+    ("signature.py", 1, "f"),
+    ("signature.py", 3, "f"),  # a multi-line `def f(` is not a decorator's bracket
+    ("signature.py", 5, "f"),
+]
+
+
+class TestIssue7Decorators:
+    @pytest.mark.parametrize(("fixture", "line", "expected"), DECORATOR_CASES)
+    def test_enclosing_symbol(
+        self, fixture: str, line: int, expected: str | None, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        path = FIXTURES / "decorators" / fixture
+        text = path.read_text().splitlines()[line - 1]
+        (hit,) = search.annotate((Hit(file=str(path), line=line, column=1, text=text),))
+        assert (hit.enclosing.name if hit.enclosing else None) == expected
+
+
+# --- 8. terminal noise around diagnostics ----------------------------------------
+
+
+class TestIssue8TerminalNoise:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "error[E0308]: mismatched types\r\n  --> src/main.rs:71:4\r\n",
+            "\x1b[0m\x1b[91merror[E0308]: mismatched types\x1b[0m\r\n  --> src/main.rs:71:4\r\n",
+            # A progress bar redrawn with a bare `\r` keeps only its final state.
+            "Compiling 10%\rCompiling 100%\nerror[E0308]: mismatched types\n  --> src/main.rs:71:4\n",
+            # Erase-line and cursor-column codes, as a TTY-captured CI log carries.
+            "\x1b[2K\x1b[1Gerror[E0308]: mismatched types\n  --> src/main.rs:71:4\n",
+            # OSC 8 hyperlink around the path (cargo/ruff `--hyperlinks`).
+            "error[E0308]: mismatched types\n  --> \x1b]8;;file:///src/main.rs\x1b\\src/main.rs"
+            "\x1b]8;;\x1b\\:71:4\n",
+        ],
+        ids=["crlf", "colour-crlf", "progress-cr", "erase-line", "osc8-link"],
+    )
+    def test_diagnostic_survives(self, text: str) -> None:
+        (d,) = parse_all(text)
+        assert (d.file, d.line, d.column, d.code) == ("src/main.rs", 71, 4, "E0308")
+
+
+# --- 9. C/C++ outlines: pointer returns, macros, inline methods ------------------
+
+
+class TestIssue9CFamily:
+    def test_c_functions_of_every_declarator_shape(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(FIXTURES / "c_family" / "macros.c")
+        assert _names(o) == [
+            "triple",  # three levels of pointer
+            "names",  # `const char *const *`
+            "get_handler",  # returns a function pointer
+            "crit",  # Py_BEGIN/END_CRITICAL_SECTION
+            "threads_semi",  # Py_BEGIN/END_ALLOW_THREADS written with a `;`
+            "trash",  # Py_TRASHCAN_BEGIN/END
+            "after",  # still found after all of the above
+        ]
+
+    def test_function_pointer_return_resolves_by_name(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        target = f"{FIXTURES / 'c_family' / 'macros.c'}@get_handler"
+        code, out, _ = _cg(["show", target], monkeypatch, capsys)
+        assert code == 0
+        assert "int (*get_handler(int k))(int)" in out
+
+    def test_cpp_inline_methods_are_members(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(FIXTURES / "c_family" / "methods.cpp")
+        members = {s.name: [m.name for m in s.members] for s in o.symbols if s.members}
+        assert members == {
+            "C": ["operator=", "member", "instance"],
+            "Header": ["plain", "ptr"],
+            "K": ["m"],
+        }
+
+    def test_cpp_reference_and_pointer_returns(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        top = [s.name for s in _outline(FIXTURES / "c_family" / "methods.cpp").symbols]
+        for name in ("name", "moved", "ptr_const", "make", "trailing", "outside"):
+            assert name in top
+
+
+# --- 10. a symbol's position is its name -----------------------------------------
+
+NAME_POSITIONS = [
+    # (fixture, symbol, its raw kind, expected (line, column))
+    ("gnu_style.c", "b", "function", (2, 1)),  # `b` also occurs inside `PyObject` above
+    ("gnu_style.c", "node", "function", (7, 1)),  # and `node` as the struct tag above
+    ("decorated.ts", "Comp", "class", (2, 7)),  # not the decorator's "Comp" string
+    ("decorated.ts", "f", "function", (6, 21)),  # after a block comment on the same line
+    ("receiver.go", "Name", "struct", (3, 6)),
+    ("receiver.go", "Name", "method", (5, 15)),  # not the receiver type `(n Name)`
+    ("fields.py", "Foo", "class", (1, 7)),
+    ("fields.py", "Foo", "field", (3, 5)),  # same name as its class, one line down
+    ("fields.py", "method", "method", (4, 9)),  # not the `method=None` parameter
+    ("attrs.rs", "Foo", "struct", (2, 8)),  # not the `rename = "Foo"` attribute
+    ("attrs.rs", "Foo", "object", (5, 6)),  # `impl Foo`
+]
+
+
+class TestIssue10NamePosition:
+    @pytest.mark.parametrize(("fixture", "name", "raw_kind", "expected"), NAME_POSITIONS)
+    def test_position_points_at_the_defining_identifier(
+        self,
+        fixture: str,
+        name: str,
+        raw_kind: str,
+        expected: tuple[int, int],
+        has_ast_grep: bool,
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        path = FIXTURES / "names" / fixture
+        (sym,) = [s for s in _outline(path).flat() if s.name == name and s.raw_kind == raw_kind]
+        assert (sym.position.line, sym.position.character) == expected
+        line = path.read_text().splitlines()[sym.position.line - 1]
+        assert line[sym.position.character - 1 :].startswith(name)

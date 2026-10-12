@@ -1,0 +1,56 @@
+I001 [*] Import block is un-sorted or un-formatted
+ --> my dir/bait.py:1:1
+  |
+1 | import os
+  | ^^^^^^^^^
+2 | def f():
+3 |     return NOPE
+  |
+help: Organize imports
+  |
+1 | import os
+2 +
+3 +
+4 | def f():
+  |
+
+F401 [*] `os` imported but unused
+ --> my dir/bait.py:1:8
+  |
+1 | import os
+  |        ^^
+2 | def f():
+3 |     return NOPE
+  |
+help: Remove unused import: `os`
+  |
+  - import os
+1 | def f():
+  |
+
+F821 Undefined name `NOPE`
+ --> my dir/bait.py:3:12
+  |
+1 | import os
+2 | def f():
+3 |     return NOPE
+  |            ^^^^
+
+invalid-syntax: Expected a parameter or the end of the parameter list
+ --> syn.py:1:7
+  |
+1 | def f(:
+  |       ^
+2 |   pass
+  |
+
+invalid-syntax: Expected `)`, found newline
+ --> syn.py:1:8
+  |
+1 | def f(:
+  |        ^
+2 |   pass
+  |
+
+Found 5 errors.
+[*] 2 fixable with the `--fix` option.
