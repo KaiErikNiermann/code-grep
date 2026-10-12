@@ -332,3 +332,181 @@ Column 4 is the `b` in `PyObject`, so an LSP `hover`/`findReferences` at `1:4` r
 **Severity: low.** Only the column is wrong, and only for names absent from (or embedded in a word on) the definition's first line; the line and span are correct.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-11.
+
+## ~~11. `cg find` drops ripgrep's complaint when part of the tree is unreadable~~
+
+**Fixed** in `c14951b`. Cause: `raw_hits` raised on rg's exit 2 only when there were no hits. It now logs rg's stderr as a warning when there are hits too.
+
+Found while stress-testing the fix for issue 1. A tree with one unreadable directory returns the readable hits with exit 0, and nothing says part of it was never searched. ripgrep itself exits 2 and names the directory:
+
+```
+$ chmod 000 tree/locked
+$ cg find foo tree; echo "exit=$?"
+tree/a.py
+  1:5  fn foo                        def foo():
+1 match(es) in 1 file(s)
+exit=0
+$ rg --json foo tree >/dev/null; echo "rg exit=$?"
+rg: tree/locked: Permission denied (os error 13)
+rg exit=2
+```
+
+**Severity: medium.** A partial result reads as the whole one, which is the same kind of silent gap issue 1 was about, one level down.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
+
+## ~~12. `cg find` rejects `--fixed-strings`, `-w` and `--word-regexp`, and passes negative counts to rg~~
+
+**Fixed** in `78f8ebc`. They are now aliases of `--fixed` and `--word`, and `-A/-B/-C` below 0 or `-m` below 1 are usage errors.
+
+Next to issue 4: the fix there added ripgrep's context flags, but ripgrep's own names for the literal and whole-word options still fail, and cg spells whole-word `-W` where rg uses `-w`. A negative count got as far as rg and came back as an rg parse error:
+
+```
+$ cg find --fixed-strings 'foo(' d
+│ No such option: --fixed-strings (Possible options: --fixed)                  │
+$ cg find -w fo d
+│ No such option: -w                                                           │
+$ cg find foo d -A -1
+error: ripgrep failed: rg: error parsing flag --after-context: value is not a valid number: invalid digit found in string
+```
+
+**Severity: low.** Loud failures, each costing a retry.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
+
+## ~~13. `cg errors` reads a log with CRLF line endings as "no diagnostics"~~
+
+**Fixed** in `ed86ded`. A regression from the fix for issue 8: `rich.text.Text.from_ansi` keeps only what follows the last `\r` on each line, so a CRLF line comes out empty. `parse_all` now replaces `\r\n` with `\n` before stripping colour. Upstream record: `.upstream-issues/rich-from-ansi-blanks-crlf-lines-2026-10-12.md` (Textualize/rich#4090).
+
+```
+$ ruff check --output-format=concise bait.py | sed 's/$/\r/' | cg errors; echo "exit=$?"
+no diagnostics
+exit=0
+```
+
+Every parser handled CRLF when called on its own; only the shared ANSI-stripping step lost it, so `-t ruff` failed the same way.
+
+**Severity: high.** Same failure as issues 3 and 8: a broken build reads as clean with exit 0, here for any log written on Windows or captured from a TTY.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), rich 15.0.0, 2026-10-12.
+
+## ~~14. `cg errors` drops diagnostics for paths with spaces or drive letters, and eslint output for most file types~~
+
+**Fixed** in `dfd5a69`. The ruff concise, gcc, tsc and pytest parsers took the path as `[^\s:]+`-style runs, and rustc's `-->` line as `[^:]+`. They now share one pattern that allows spaces and a leading drive letter. The eslint header pattern only accepted `.js/.jsx/.ts/.tsx` made of `[\w./-]`; it now accepts any unindented line ending in an extension.
+
+Stress-testing issue 3: against real ruff output for two files, `my dir/bait.py` and `syn.py`, concise format reports only the two from `syn.py`:
+
+```
+$ ruff check --output-format=concise "my dir/bait.py" syn.py | cg errors | tail -1
+2 error(s), 0 warning(s) from ruff
+```
+
+A matrix of one diagnostic per parser against `src/m.ts`, `my dir/m.ts`, `C:\proj\m.ts` and `./src/m.ts`: ruff, gcc, tsc and pytest dropped the spaced path, and ruff, gcc, pytest and rustc dropped the drive letter. eslint dropped `.mjs`, `.cjs`, `.mts`, `.vue`, `+page.svelte`, `[id]/a.ts` and any path with a space.
+
+**Severity: medium.** Silent and partial: the count looks plausible, so nothing prompts a second look.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), ruff 0.16.6, 2026-10-12.
+
+## ~~15. `cg errors` parses nothing from ruff's `grouped` or `pylint` formats~~
+
+**Fixed** in `d86a8f8`. Both formats now have parsers.
+
+```
+$ ruff check --output-format=grouped "my dir/bait.py" syn.py | cg errors
+no diagnostics
+$ ruff check --output-format=pylint "my dir/bait.py" syn.py | cg errors
+no diagnostics
+```
+
+**Severity: low.** Both are opt-in formats, but a project that sets `output-format` in its ruff config gets them on every run.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), ruff 0.16.6, 2026-10-12.
+
+## ~~16. `cg outline` says "no symbols found" for an extensionless script, or for any file it cannot parse~~
+
+**Fixed** in `520b8e5`. ast-grep infers the language from the file name alone and silently leaves out a file it cannot place. A file named explicitly but missing from ast-grep's result is now outlined by content in the language its `#!` line names. Without a shebang it fails with exit 2 and says to pass `--lang`. The shell fallback scan now reads the file through `--stdin`, because ast-grep skips a path whose extension does not match the rule's language, even with `--lang`.
+
+Next to issue 6: the same false "no symbols found", exit 0, for scripts in `bin/` and for files in no language at all, while `cg show` on the same file already said "no parseable structure":
+
+```
+$ cg outline noext; echo "exit=$?"            # #!/usr/bin/env bash, 9 functions
+no symbols found
+exit=0
+$ cg outline noext --lang bash; echo "exit=$?"
+no symbols found
+exit=0
+$ cg outline notes.txt; echo "exit=$?"
+no symbols found
+exit=0
+```
+
+**Severity: medium.** Same false statement as issue 6, about executables, which are often the files someone wants an outline of.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), ast-grep 0.45.3, 2026-10-12.
+
+## ~~17. `cg find` misattributes multi-line decorators and TypeScript decorators~~
+
+**Fixed** in `f5e9aac`. A hit is now traced back to the line its decorator opened on. If the enclosing symbol's span already starts there, as with TypeScript classes, that symbol is the answer. Otherwise it is the next symbol to start within the same scope.
+
+Stress-testing issue 7, whose fix only looked at lines that themselves start with `@` or `#[`:
+
+```
+$ cg find '"/x"|Debug|selector|@Component|@Input' deco.py deco.rs deco.ts
+deco.ts
+  1:1  field name                    @Component({
+  2:3  class Comp                    selector: "x",
+  5:3  fn onClick                    @Input() name = "";
+deco.py
+  6:5   -                             "/x",
+deco.rs
+  4:5   -                             Debug,
+```
+
+`@Component` decorates `Comp`, not the field `name`, and `@Input()` decorates the field `name` on its own line, not `onClick`. The continuation lines `"/x",` and `Debug,` belong to `handler` and `S`.
+
+**Severity: low.** Wrong labels rather than missing ones, but a wrong label is trusted where `-` would have prompted a check.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
+
+## ~~18. `cg outline` misses `T ***f`, misnames a function returning a function pointer, and lists no inline C++ methods~~
+
+**Fixed** in `7aedb14`. The supplemental rules now descend through any number of pointer and reference wrappers. A parenthesized declarator name is reduced to its identifier, and a member rule lists C++ methods defined in the class body. Recorded in `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
+
+Stress-testing issue 9:
+
+```
+$ cg outline m.c s.cpp
+s.cpp Cpp
+  1:8      struct C  [1-4]
+  5:7      class  K  [5-8]
+m.c C
+  5:20     fn     names
+  7:5      fn     (*get_handler(int k))
+  ...
+```
+
+`static PyObject ***triple(void)` is missing; `get_handler` is named `(*get_handler(int k))`, so `cg show m.c@get_handler` fails; `struct C { int plain() {...} int *ptr() {...} }` and `class K { void m() {} }` list no members. The statement macros from issue 9 held up, including `Py_BEGIN_CRITICAL_SECTION`, `Py_TRASHCAN_BEGIN/END` and the macros written with a trailing `;`.
+
+**Severity: medium.** Silent under-reporting with exit 0, the same as issue 9, for header-style C++ classes in particular.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), ast-grep 0.45.3, 2026-10-12.
+
+## ~~19. `cg outline` positions a symbol on its name used as a type, tag or string~~
+
+**Fixed** in `22347c7`. Matches inside quotes are skipped. On the first match's line and the next, an occurrence followed by `(`, `<`, `{`, `:`, `=`, `;` or the end of the line wins over the first occurrence.
+
+Stress-testing issue 10, whose fix took the first whole-word occurrence in the span:
+
+```
+$ cg outline n.c c.ts n.go
+n.c C
+  1:8      fn     node  [1-5]          # `struct node *` above `node(int x)`
+c.ts TypeScript
+  1:21     class  Comp  [1-4]          # inside `@Component({ name: "Comp" })`
+n.go Go
+  5:9      fn     Name                 # the receiver in `func (n Name) Name()`
+```
+
+**Severity: low.** As with issue 10, only the column is wrong, but LSP `hover`/`findReferences` at that column resolves a different symbol.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
