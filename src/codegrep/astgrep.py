@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+from itertools import chain
 from pathlib import Path
 from typing import Final
 
@@ -223,20 +224,38 @@ def _lines(file: str) -> tuple[str, ...]:
         return ()
 
 
+# What follows a name where it is being defined rather than used as a type, tag
+# or receiver: `f(`, `T<`, `Foo {`, `Foo:`, `x =`, `S;`, or the end of the line.
+_DEFINES_NAME: Final = re.compile(r"\s*(?:[(<{:=;]|$)")
+
+
 def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[int, int]:
     """1-indexed `(line, column)` of the identifier `name` within `span`, for LSP.
 
-    The name must match as a whole identifier, so `b` is not found inside
-    `PyObject`, and it may sit on a later line than the node's start (GNU-style C
-    puts the return type on a line of its own). Falls back to the node's own start
-    when the name is not in the span, which still lands inside the declaration.
+    The name must match as a whole identifier outside quotes, so `b` is not found
+    inside `PyObject` nor `Comp` inside a decorator's `"Comp"`, and it may sit on a
+    later line than the node's start (GNU-style C puts the return type on a line
+    of its own). When the name also occurs earlier as a type or tag (`struct node *`
+    above `node(...)`, Go's `func (n Name) Name()`), the occurrence that looks like
+    the definition wins, looked for on the first match's line and the next.
+    Falls back to the node's own start when the name is not in the span.
     """
-    if name:
-        pattern = re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])")
-        for line_1, text in enumerate(_lines(file)[span.start - 1 : span.end], span.start):
-            if m := pattern.search(text):
-                return line_1, m.start() + 1
-    return span.start, node_col_0 + 1
+    if not name:
+        return span.start, node_col_0 + 1
+    pattern = re.compile(r"(?<![\w$\"'`])" + re.escape(name) + r"(?![\w$\"'`])")
+    matches = (
+        (line_1, m)
+        for line_1, text in enumerate(_lines(file)[span.start - 1 : span.end], span.start)
+        for m in pattern.finditer(text)
+    )
+    if (first := next(matches, None)) is None:
+        return span.start, node_col_0 + 1
+    for line_1, m in chain([first], matches):
+        if line_1 > first[0] + 1:
+            break
+        if _DEFINES_NAME.match(m.string, m.end()):
+            return line_1, m.start() + 1
+    return first[0], first[1].start() + 1
 
 
 def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
