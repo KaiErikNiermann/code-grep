@@ -1,11 +1,6 @@
 # code-grep (`cg`)
 
-Structure-aware code reading. A thin, tested wrapper over `ast-grep` and `ripgrep`
-that answers the questions a code reader actually asks, instead of the questions
-`grep` and `sed` happen to answer.
-
-Built by profiling 42,297 real tool calls across 1,366 Claude Code sessions.
-See [docs/profile.md](docs/profile.md) for what that profiling found.
+Structure-aware code reading. A thin, tested wrapper over `ast-grep` and `ripgrep`.
 
 ## Install
 
