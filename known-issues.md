@@ -227,7 +227,7 @@ Observed with `cg 0.1.0`, 2026-09-23.
 
 ## ~~6. `cg outline` on a shell script says "no symbols found" and exits 0~~
 
-**Fixed** (uncommitted at time of writing). Cause: `ast-grep outline` (0.45.3) parses Bash but returns `items: []`, since it has no outline rules for it. `cg outline` now falls back, for languages listed in `_OUTLINE_FALLBACK_KIND` in `src/codegrep/astgrep.py`, to an `ast-grep scan` rule on `function_definition` and returns a flat list of functions (nested shell functions are not nested in the result). Other languages with the same gap, such as Haskell, still report empty.
+**Fixed** in `8dc6747`. Cause: `ast-grep outline` (0.45.3) parses Bash but returns `items: []`, since it has no outline rules for it. `cg outline` now falls back, for languages listed in `_OUTLINE_FALLBACK_KIND` in `src/codegrep/astgrep.py`, to an `ast-grep scan` rule on `function_definition` and returns a flat list of functions (nested shell functions are not nested in the result). Other languages with the same gap, such as Haskell, still report empty.
 
 A bash script with a dozen functions outlines as empty, with the same message and exit code as a file that really has no definitions. Nothing says the language is unsupported, so the reader concludes the file has no functions and falls back to reading all of it.
 
@@ -288,3 +288,47 @@ The same applies to any tool forced into colour (`cargo --color=always`, `CLICOL
 **Severity: medium.** A failed build reads as "no diagnostics" with exit 0, which is the answer the command exists to rule out; the four real errors in that build log only showed up by reading it raw.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-01.
+
+## ~~9. `cg outline` / `cg show F@name` lose most functions in a C file that uses `Py_BEGIN_ALLOW_THREADS`~~
+
+**Fixed** in `cb0baa3`. Two causes, not one. (1) ast-grep's default C/C++ `function` outline rules (0.45.3 through 0.50.0) only match a `function_declarator` directly under `function_definition`, so every function returning a pointer or C++ reference (`PyObject *f(...)`, `int &g()`) is never listed; cg now passes `src/codegrep/outline_rules.yml` through `--outline-rules`. (2) The bare macros make tree-sitter read the next statement as a K&R function; for C/C++ files that use them, cg re-parses a copy via `--stdin` with each macro replaced by the brace or `;` it expands to, padded to the same width. psutil's C sources went from 206 to 366 functions. Upstream record: `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
+
+In psutil's `psutil/arch/osx/cpu.c` (7 top-level `PyObject *` functions, e.g. `psutil_per_cpu_times` at line 376), `cg outline` reports 4 symbols, two of which are `if` statements labelled `fn`, and every `PyObject *psutil_*` function is missing. `cg show F@name` then fails for them, and `cg show F:N` inside one says "no enclosing definition":
+
+```
+$ cg outline psutil/arch/osx/cpu.c
+psutil/arch/osx/cpu.c C
+  98:12    struct vmmeter
+  133:1    fn     psutil_find_pmgr_entry  [133-166]
+  216:5    fn     if  [216-220]
+  226:5    fn     if  [226-231]
+4 symbol(s)
+$ cg show psutil/arch/osx/cpu.c@psutil_per_cpu_times
+error: symbol 'psutil_per_cpu_times' not found in psutil/arch/osx/cpu.c. Known: if, psutil_find_pmgr_entry, vmmeter
+$ cg show psutil/arch/osx/cpu.c:376
+psutil/arch/osx/cpu.c:356-396 (no enclosing definition; +/-20 line window, 41 lines)
+```
+
+The bogus `if` symbols start right after bare `Py_BEGIN_ALLOW_THREADS` / `Py_END_ALLOW_THREADS` lines (statement-like macros with no trailing semicolon; they expand to an unbalanced `{` / `}`), so tree-sitter's error recovery appears to swallow the rest of the file. Not verified by bisecting the file. psutil's C sources use these macros widely since #2939, so this likely affects most of `psutil/arch/`.
+
+**Severity: medium.** Outline silently under-reports with exit 0 and invents `fn if` entries, so it reads as a complete answer; name lookup then fails and forces a `sed` fallback.
+
+Observed with the global `cg`, 2026-10-11.
+
+## ~~10. `name_column` matches the name as a substring, so a short name lands inside another word~~
+
+**Fixed** in `8fc6bb4`. `_name_column` became `_name_position` in `src/codegrep/astgrep.py`: it matches the name only as a whole identifier and searches every line of the symbol's span, not just the first, and `Symbol` gained a `name_line` that `position` and the outline's `line:col` use. The repro now prints `2:1      fn     b  [1-4]`. It falls back to the node's start only when the name is nowhere in the span.
+
+`_name_column` in `src/codegrep/astgrep.py` uses `str.find(name)` on the symbol's first line. When the name is not on that line (GNU-style C puts the return type on its own line), a short name can still match inside another identifier. For a function `b` defined as `PyObject *` / `b(PyObject *self) {`:
+
+```
+$ printf 'PyObject *\nb(PyObject *self) {\n    return NULL;\n}\n' > m.c && cg outline m.c
+m.c C
+  1:4      fn     b  [1-4]
+```
+
+Column 4 is the `b` in `PyObject`, so an LSP `hover`/`findReferences` at `1:4` resolves `PyObject`, not `b`. Longer names that do not occur on the first line fall back to column 1 (the return type), which is the documented behaviour, but it is still the wrong token for LSP.
+
+**Severity: low.** Only the column is wrong, and only for names absent from (or embedded in a word on) the definition's first line; the line and span are correct.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-11.
