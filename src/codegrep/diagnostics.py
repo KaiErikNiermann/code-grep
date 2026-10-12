@@ -300,8 +300,10 @@ def parse_all(text: str, *, tool: str | None = None) -> tuple[Diagnostic, ...]:
 
     Colour codes are stripped first: `docker build` and `--color=always` wrap each
     line in escapes, which would otherwise hide every `^error` from the anchors.
+    CRLF goes before that, since `Text.from_ansi` reads the `\r` as a carriage
+    return and blanks the whole line.
     """
-    text = Text.from_ansi(text).plain
+    text = Text.from_ansi(text.replace("\r\n", "\n")).plain
     if tool is not None:
         parser = PARSERS.get(tool)
         if parser is None:
