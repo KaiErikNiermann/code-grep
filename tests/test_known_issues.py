@@ -536,3 +536,84 @@ class TestIssue10NamePosition:
         assert (sym.position.line, sym.position.character) == expected
         line = path.read_text().splitlines()[sym.position.line - 1]
         assert line[sym.position.character - 1 :].startswith(name)
+
+
+# --- 20. `cg show --lang` reads a file whose extension ast-grep does not know ----
+
+CODON = FIXTURES / "lang" / "list.codon"
+
+
+class TestIssue20ShowLang:
+    def test_symbol_resolves_once_the_language_is_named(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(
+            ["show", "--lang", "python", f"{CODON}@List.__iter__"], monkeypatch, capsys
+        )
+        assert code == 0
+        assert ":12-16" in out
+        assert "__getitem__" not in out
+
+    def test_line_resolves_to_its_method_not_a_window(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", "-l", "python", f"{CODON}:9"], monkeypatch, capsys)
+        assert code == 0
+        assert ":7-10" in out
+        assert "enclosing" in out
+
+    def test_without_lang_the_symbol_error_names_the_flag(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, _, err = _cg(["show", f"{CODON}@__iter__"], monkeypatch, capsys)
+        assert code == 2
+        assert "--lang" in err
+
+    def test_without_lang_the_line_window_says_why(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{CODON}:9"], monkeypatch, capsys)
+        assert code == 0
+        assert "language not recognised, pass --lang" in out
+
+    @pytest.mark.parametrize("lang", ["bogus", "ocaml"])
+    def test_a_bad_lang_is_an_error_not_a_guessed_window(
+        self,
+        lang: str,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, err = _cg(["show", "--lang", lang, f"{CODON}:9"], monkeypatch, capsys)
+        assert code == 2
+        assert lang in err
+        assert "window" not in out
+
+    def test_lang_on_a_known_extension_changes_nothing(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        py = FIXTURES / "names" / "fields.py"
+        code, out, _ = _cg(["show", "-l", "python", f"{py}@Foo.method"], monkeypatch, capsys)
+        assert code == 0
+        assert "definition of method" in out

@@ -105,7 +105,10 @@ def _span_for_symbol(
     outline: Outline | None, target: Target, name: str
 ) -> tuple[Span, Symbol, str]:
     if outline is None:
-        raise TargetError(f"cannot resolve @{name}: no parseable structure in {target.file}")
+        raise TargetError(
+            f"cannot resolve @{name}: no parseable structure in {target.file}. "
+            "If ast-grep does not know its extension, pass --lang to name the language."
+        )
     sym = _find_symbol(outline, name)
     if sym is None:
         known = ", ".join(sorted({s.name for s in outline.flat() if s.name})[:12])
@@ -122,10 +125,11 @@ def _span_for_line(
     if sym is not None:
         return sym.span, sym, f"enclosing {sym.raw_kind} {sym.name}"
     half = window // 2
+    why = "no enclosing definition" if outline else "language not recognised, pass --lang"
     return (
         Span(max(1, line - half), min(total, line + half)),
         None,
-        f"no enclosing definition; +/-{half} line window",
+        f"{why}; +/-{half} line window",
     )
 
 
@@ -138,26 +142,33 @@ def _span_for_whole_file(target: Target, total: int) -> tuple[Span, None, str]:
     return Span(1, total), None, "whole file"
 
 
-def _safe_outline(path: Path) -> Outline | None:
+def _safe_outline(path: Path, lang: str | None) -> Outline | None:
+    # A language named explicitly is the user's claim, so a bad one is an error
+    # to report, not a reason to fall back to a guessed window.
+    if lang is not None:
+        return next(iter(astgrep.outline((str(path),), lang=lang)), None)
     try:
         return astgrep.outline_of(str(path))
     except (RuntimeError, OSError):
         return None
 
 
-def resolve(target: Target, *, context: int = 0, window: int = 40) -> Excerpt:
+def resolve(
+    target: Target, *, context: int = 0, window: int = 40, lang: str | None = None
+) -> Excerpt:
     """Turn a target into an exact span of source.
 
     Precedence: an explicit symbol name, then the definition enclosing an
     explicit line, then a plain window around that line (for module-level code
     that no definition covers), then the whole file when it is short enough.
+    `lang` names the language for a file whose extension ast-grep does not know.
     """
     path = Path(target.file)
     if not path.is_file():
         raise TargetError(f"no such file: {target.file}")
     src = tuple(path.read_text(errors="replace").splitlines())
     n = len(src)
-    outline = _safe_outline(path)
+    outline = _safe_outline(path, lang)
 
     sym: Symbol | None
     if target.symbol is not None:

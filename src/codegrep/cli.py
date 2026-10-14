@@ -133,6 +133,9 @@ def show_cmd(
     numbers: Annotated[
         bool, typer.Option("--numbers/--no-numbers", help="Show line numbers.")
     ] = True,
+    lang: Annotated[
+        str | None, typer.Option("--lang", "-l", help="Force a language instead of inferring it.")
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ) -> None:
     """Print the definition enclosing a location, not a guessed line window.
@@ -141,7 +144,7 @@ def show_cmd(
     from its first line to its last. `cg show api.py@Handler.serve` goes straight
     to a named definition without needing a line number at all.
     """
-    exc = resolve(parse_target(target), context=context, window=window)
+    exc = resolve(parse_target(target), context=context, window=window, lang=lang)
     if as_json:
         render.dump_json(exc, console)
         return

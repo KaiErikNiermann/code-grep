@@ -1,0 +1,16 @@
+_DEFAULT_CAPACITY = 10
+
+
+class List[T]:
+    len: int
+
+    def __getitem__(self, idx: int) -> T:
+        if idx < 0:
+            idx += self.len
+        return self.arr[idx]
+
+    def __iter__(self) -> Generator[T]:
+        i = 0
+        while i < self.len:
+            yield self.arr[i]
+            i += 1
