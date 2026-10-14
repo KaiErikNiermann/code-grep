@@ -510,3 +510,28 @@ n.go Go
 **Severity: low.** As with issue 10, only the column is wrong, but LSP `hover`/`findReferences` at that column resolves a different symbol.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
+
+## 20. `cg show` cannot read a file whose extension ast-grep does not know, and has no `--lang` to name it
+
+Codon's standard library is Python syntax in `.codon` files. `cg outline` reads it once told the language, but `cg show` has no such option, so it falls back to a line window and `FILE@SYMBOL` fails outright:
+
+```
+$ cd codon   # a checkout of exaloop/codon @ 45261e0
+$ cg outline stdlib/internal/types/collections/list.codon
+error: cannot outline stdlib/internal/types/collections/list.codon: ast-grep does not recognise its language. Pass --lang to name it.
+exit 2
+$ cg outline --lang python stdlib/internal/types/collections/list.codon | head -3
+stdlib/internal/types/collections/list.codon Python
+  5:1      const  _DEFAULT_LIST_CAPACITY
+  8:7      class  List  [8-547]
+$ cg show stdlib/internal/types/collections/list.codon@__iter__
+error: cannot resolve @__iter__: no parseable structure in stdlib/internal/types/collections/list.codon
+$ cg show stdlib/internal/types/collections/list.codon:68
+stdlib/internal/types/collections/list.codon:48-88 (no enclosing definition; +/-20 line window, 41 lines)
+```
+
+`cg show --help` lists only `--context`, `--window`, `--numbers` and `--json`. The `:68` form prints a guessed window around `__getitem__` (lines 68-72) instead of the function, which is exactly the `sed -n` guess `cg show` exists to replace.
+
+**Severity: low.** Only affects files with an unknown extension; `cg outline --lang` gives the line ranges, and a manual read of that range works around it.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-14.
