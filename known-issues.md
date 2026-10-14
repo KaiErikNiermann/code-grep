@@ -511,7 +511,9 @@ n.go Go
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
 
-## 20. `cg show` cannot read a file whose extension ast-grep does not know, and has no `--lang` to name it
+## ~~20. `cg show` cannot read a file whose extension ast-grep does not know, and has no `--lang` to name it~~
+
+**Fixed** in `34ba7ff`. `cg show` takes `--lang`/`-l`, passed through `resolve` in `src/codegrep/show.py` to the outline as `cg outline --lang` does. On the repro, `cg show -l python …/list.codon:68` now prints `68-72  fn __getitem__ (enclosing method __getitem__, 5 lines)` and `@__iter__` prints `209-215`. An invalid or grammar-less `--lang` exits 2 instead of printing a window. Without `--lang`, the `@SYMBOL` error and the window's reason (`language not recognised, pass --lang`) both name the flag.
 
 Codon's standard library is Python syntax in `.codon` files. `cg outline` reads it once told the language, but `cg show` has no such option, so it falls back to a line window and `FILE@SYMBOL` fails outright:
 
