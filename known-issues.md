@@ -537,3 +537,41 @@ stdlib/internal/types/collections/list.codon:48-88 (no enclosing definition; +/-
 **Severity: low.** Only affects files with an unknown extension; `cg outline --lang` gives the line ranges, and a manual read of that range works around it.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-14.
+
+## 21. `cg show FILE@NAME` does not find a C++ method by its bare name, though the error lists it qualified
+
+In a C++ file, `@NAME` only matches the qualified out-of-line name. The error message lists the symbol it could have matched, so the lookup knows the method exists:
+
+```
+$ cd codon   # a checkout of exaloop/codon @ 45261e0
+$ cg show codon/parser/visitors/scoping/scoping.cpp@visitName
+error: symbol 'visitName' not found in codon/parser/visitors/scoping/scoping.cpp. Known: ScopingVisitor::apply, ScopingVisitor::findDominatingBinding, ..., ScopingVisitor::visitName, format_as
+$ cg show codon/parser/visitors/scoping/scoping.cpp@ScopingVisitor::visitName | head -1
+codon/parser/visitors/scoping/scoping.cpp:867-945  fn ScopingVisitor::visitName (definition of ScopingVisitor::visitName, 79 lines)
+```
+
+For Python files a bare method name resolves (issue 20 uses `@__iter__`), so the same habit fails silently differently per language. When the bare name is a unique suffix of one known symbol (`::visitName`), it is presumably what was meant.
+
+**Severity: low.** The error lists the qualified name, so the retry is one step; it costs a round trip each time.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-15.
+
+## 22. `cg show FILE:N` on a trait impl inside a nested Rust `mod` returns the whole module, and `cg outline` lists none of its impls
+
+syn's `src/item.rs` keeps its `ToTokens` impls in `mod printing { ... }`. Line 3060 is `impl ToTokens for ItemFn {`, but `cg show` resolves it to the enclosing module (559 lines), and `cg outline` stops at the module:
+
+```
+$ f=~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/syn-2.0.119/src/item.rs
+$ cg show $f:3060 | head -1
+.../syn-2.0.119/src/item.rs:2981-3539  mod printing (enclosing module printing, 559 lines)
+$ cg outline $f | grep -c 'ToTokens'
+0
+$ cg outline $f | grep printing
+  2981:5   mod    printing  [2981-3539]
+```
+
+Exit status 0 both times. The impls at the top level of a file are outlined (`cg outline` on kani's `contracts/initialize.rs` lists `impl ContractFunctionState [16-29]` and its methods), so it is the nesting inside a `mod` that loses them. The impl at 3060 is 11 lines; the read that came back was 559.
+
+**Severity: medium.** It returns a correct-looking result 50x the size asked for, with no hint that a narrower symbol exists; reading the impl needed `sed -n` on the grep'd line.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-18.
