@@ -85,16 +85,30 @@ def _prefix(flat: tuple[Symbol, ...], name: str) -> Symbol | None:
     return min(cands, key=lambda s: len(s.name)) if cands else None
 
 
-def _find_symbol(outline: Outline, name: str) -> Symbol | None:
-    """Resolve a symbol by exact name, `Class.method`, or a `*` suffix.
+def _qualified(flat: tuple[Symbol, ...], name: str) -> Symbol | None:
+    """Resolve a bare `name` to the one `Scope::name` that ends with it.
 
-    Exact match wins over a dotted path, which wins over a prefix match, so
-    `@run` prefers a top-level `run` to `Runner.run_all`.
+    C++ outlines an out-of-line method under its qualified name, so `@visitName`
+    would otherwise miss `ScopingVisitor::visitName`. Several distinct candidates
+    (overloads aside) are ambiguous and resolve to nothing.
+    """
+    cands = [s for s in flat if s.name.endswith(f"::{name}")]
+    return cands[0] if len({s.name for s in cands}) == 1 else None
+
+
+def _find_symbol(outline: Outline, name: str) -> Symbol | None:
+    """Resolve a symbol by exact name, `Class.method`, `Scope::name`, or a `*` suffix.
+
+    Exact match wins over a dotted path, which wins over a qualified-name
+    suffix, which wins over a prefix match, so `@run` prefers a top-level `run`
+    to `Runner.run_all`.
     """
     flat = outline.flat()
     if (hit := _exact(flat, name)) is not None:
         return hit
     if "." in name and (hit := _dotted(outline, name)) is not None:
+        return hit
+    if (hit := _qualified(flat, name)) is not None:
         return hit
     if name.endswith("*"):
         return _prefix(flat, name)
@@ -111,6 +125,8 @@ def _span_for_symbol(
         )
     sym = _find_symbol(outline, name)
     if sym is None:
+        if scoped := sorted({s.name for s in outline.flat() if s.name.endswith(f"::{name}")}):
+            raise TargetError(f"symbol {name!r} is ambiguous in {target.file}: {', '.join(scoped)}")
         known = ", ".join(sorted({s.name for s in outline.flat() if s.name})[:12])
         raise TargetError(f"symbol {name!r} not found in {target.file}. Known: {known}")
     return sym.span, sym, f"definition of {sym.name}"

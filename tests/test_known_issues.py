@@ -619,6 +619,52 @@ class TestIssue20ShowLang:
         assert "definition of method" in out
 
 
+# --- 21. `cg show FILE@NAME` finds a C++ method by its bare name ------------------
+
+VISITOR = FIXTURES / "scoped" / "visitor.cpp"
+
+
+class TestIssue21BareQualifiedName:
+    def test_bare_name_resolves_to_its_one_qualified_definition(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{VISITOR}@visitName"], monkeypatch, capsys)
+        assert code == 0
+        assert "definition of Visitor::visitName" in out
+        assert ":4-6" in out
+
+    def test_a_name_two_scopes_define_is_ambiguous_and_names_both(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, _, err = _cg(["show", f"{VISITOR}@visitCall"], monkeypatch, capsys)
+        assert code == 2
+        assert "ambiguous" in err
+        assert "Printer::visitCall" in err
+        assert "Visitor::visitCall" in err
+
+    def test_qualified_name_and_exact_name_still_win(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{VISITOR}@Printer::visitCall"], monkeypatch, capsys)
+        assert code == 0
+        assert ":8" in out
+        code, out, _ = _cg(["show", f"{VISITOR}@plain"], monkeypatch, capsys)
+        assert code == 0
+        assert "definition of plain" in out
+
+
 # --- 22. items inside a nested Rust `mod` are outlined ---------------------------
 
 NESTED_RS = FIXTURES / "scoped" / "nested.rs"
