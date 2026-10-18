@@ -617,3 +617,59 @@ class TestIssue20ShowLang:
         code, out, _ = _cg(["show", "-l", "python", f"{py}@Foo.method"], monkeypatch, capsys)
         assert code == 0
         assert "definition of method" in out
+
+
+# --- 22. items inside a nested Rust `mod` are outlined ---------------------------
+
+NESTED_RS = FIXTURES / "scoped" / "nested.rs"
+
+
+class TestIssue22NestedRustModules:
+    def test_module_lists_its_impls_traits_and_nested_modules(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(NESTED_RS)
+        tree = {
+            s.name: [(m.name, [g.name for g in m.members]) for m in s.members]
+            for s in o.flat()
+            if s.raw_kind == "module"
+        }
+        assert tree["printing"] == [
+            ("ItemFn", ["to_tokens"]),
+            ("Helper", ["help"]),
+            ("free", []),
+            ("deeper", ["super::ItemFn"]),
+        ]
+        assert tree["deeper"] == [("super::ItemFn", ["deep"])]
+        assert tree["declared"] == []
+
+    @pytest.mark.parametrize(
+        ("line", "span", "name"),
+        [
+            (12, "12-16", "impl ItemFn"),  # the impl line itself
+            (14, "13-15", "to_tokens"),  # a line in its method
+            (26, "26", "deep"),  # two modules down
+            (5, "4-6", "clone"),  # top level is unchanged
+        ],
+    )
+    def test_line_resolves_to_the_impl_not_the_module(
+        self,
+        line: int,
+        span: str,
+        name: str,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{NESTED_RS}:{line}"], monkeypatch, capsys)
+        assert code == 0
+        first = out.splitlines()[0]
+        assert f":{span} " in first
+        assert name in first
+
+    def test_positions_point_into_the_real_file(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        lines = NESTED_RS.read_text().splitlines()
+        for sym in _outline(NESTED_RS).flat():
+            text = lines[sym.position.line - 1]
+            assert text[sym.position.character - 1 :].startswith(sym.name), sym

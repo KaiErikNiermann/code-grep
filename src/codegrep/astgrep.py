@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Iterable
 from itertools import chain
 from pathlib import Path
 from typing import Final
@@ -323,6 +324,8 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str]) -> Outline:
         stdin_args = [*_OUTLINE_ARGS, *items_mode, "--stdin", "--lang", c_lang]
         reparsed = _outline_records(_run(stdin_args, stdin=source))
         items = jsonio.get_array(jsonio.obj(reparsed[0]), "items") if reparsed else []
+    if language == "Rust" and not items_mode:
+        items = _with_module_bodies(path, items)
     return _outline_from_items(path, language, items)
 
 
@@ -343,7 +346,80 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
     records = _outline_records(_run([*_OUTLINE_ARGS, "--stdin", "--lang", guessed], stdin=source))
     entry = jsonio.obj(records[0]) if records else {}
     language = jsonio.get_str(entry, "language", guessed)
-    return _outline_from_items(path, language, jsonio.get_array(entry, "items"))
+    items = jsonio.get_array(entry, "items")
+    if language == "Rust":
+        items = _with_module_bodies(path, items)
+    return _outline_from_items(path, language, items)
+
+
+# Every byte but a newline, as a space: blanks text while keeping the byte offsets
+# and line numbers ast-grep reports.
+_BLANK: Final = bytes(0x0A if b == 0x0A else 0x20 for b in range(256))
+
+
+def _byte_range(item: JsonObject) -> tuple[int, int]:
+    offsets = jsonio.get_obj(jsonio.get_obj(item, "range"), "byteOffset")
+    return jsonio.get_int(offsets, "start"), jsonio.get_int(offsets, "end")
+
+
+def _module_bodies(objs: list[JsonObject], source: bytes) -> dict[int, tuple[int, int]]:
+    """Index in `objs` -> byte range inside the braces, for each `mod` with a body."""
+    bodies: dict[int, tuple[int, int]] = {}
+    for n, item in enumerate(objs):
+        if jsonio.get_str(item, "astKind") != "mod_item":
+            continue
+        start, end = _byte_range(item)
+        brace = source.find(b"{", start, end)
+        if brace != -1 and source[end - 1 : end] == b"}":  # not `mod name;`
+            bodies[n] = (brace + 1, end - 1)
+    return bodies
+
+
+def _with_module_bodies(path: str, items: list[JsonValue]) -> list[JsonValue]:
+    """`items` with each inline Rust `mod`'s members re-outlined from its body.
+
+    ast-grep's outline (0.45.3) is two levels deep, and its `rust-mod` member rules
+    list only a module's functions, structs and enums: an `impl`, `trait` or nested
+    `mod` inside one is missing, and `cg show` on a line in it falls back to the
+    whole module. So every module body is outlined again as if it were a file, with
+    everything outside the bodies blanked so offsets and lines still point into the
+    real file; modules nested in those are expanded the same way, one run per level.
+    """
+    try:
+        source = Path(path).read_bytes()
+    except OSError:
+        return items
+    return _expand_modules(items, source)
+
+
+def _only(source: bytes, ranges: Iterable[tuple[int, int]]) -> str | None:
+    """`source` with every byte outside `ranges` blanked, or None if not UTF-8."""
+    blanked = bytearray(source.translate(_BLANK))
+    for lo, hi in ranges:
+        blanked[lo:hi] = source[lo:hi]
+    try:
+        return blanked.decode()
+    except UnicodeDecodeError:
+        return None
+
+
+def _expand_modules(items: list[JsonValue], source: bytes) -> list[JsonValue]:
+    objs = [jsonio.obj(i) for i in items]
+    bodies = _module_bodies(objs, source)
+    if not bodies or (text := _only(source, bodies.values())) is None:
+        return items
+    records = _outline_records(_run([*_OUTLINE_ARGS, "--stdin", "--lang", "rust"], stdin=text))
+    inner = jsonio.get_array(jsonio.obj(records[0]), "items") if records else []
+    inner = _expand_modules(inner, source)
+    starts = [_byte_range(jsonio.obj(i))[0] for i in inner]
+
+    def inside(body: tuple[int, int]) -> list[JsonValue]:
+        return [i for i, at in zip(inner, starts, strict=True) if body[0] <= at < body[1]]
+
+    return [
+        {**item, "members": inside(body)} if (body := bodies.get(n)) else item
+        for n, item in enumerate(objs)
+    ]
 
 
 def _shebang_language(file: str) -> str | None:
