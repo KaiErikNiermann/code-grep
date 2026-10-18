@@ -538,7 +538,9 @@ stdlib/internal/types/collections/list.codon:48-88 (no enclosing definition; +/-
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-14.
 
-## 21. `cg show FILE@NAME` does not find a C++ method by its bare name, though the error lists it qualified
+## ~~21. `cg show FILE@NAME` does not find a C++ method by its bare name, though the error lists it qualified~~
+
+**Fixed** in `8cbb6b2`. `_find_symbol` in `src/codegrep/show.py` falls back, after exact and dotted matches, to the one symbol whose name ends in `::NAME`. On the repro, `cg show …/scoping.cpp@visitName` prints `867-945  fn ScopingVisitor::visitName`. When several scopes define the name (`Visitor::visitCall`, `Printer::visitCall`), it exits 2 with `symbol 'visitCall' is ambiguous` and lists both, instead of the truncated `Known:` list.
 
 In a C++ file, `@NAME` only matches the qualified out-of-line name. The error message lists the symbol it could have matched, so the lookup knows the method exists:
 
@@ -556,7 +558,9 @@ For Python files a bare method name resolves (issue 20 uses `@__iter__`), so the
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-15.
 
-## 22. `cg show FILE:N` on a trait impl inside a nested Rust `mod` returns the whole module, and `cg outline` lists none of its impls
+## ~~22. `cg show FILE:N` on a trait impl inside a nested Rust `mod` returns the whole module, and `cg outline` lists none of its impls~~
+
+**Fixed** in `bb09cd6`. `_with_module_bodies` in `src/codegrep/astgrep.py` outlines each inline module body again as if it were a file, with everything outside the bodies blanked so byte offsets and lines are unchanged, and recurses into modules nested in those. On the repro, `cg show …/item.rs:3060` prints `3060-3070  impl ItemFn (enclosing object ItemFn, 11 lines)`, and `cg outline` lists every impl in `mod printing` with its `to_tokens`. A bodiless `mod name;` and directory outlines are left as they were.
 
 syn's `src/item.rs` keeps its `ToTokens` impls in `mod printing { ... }`. Line 3060 is `impl ToTokens for ItemFn {`, but `cg show` resolves it to the enclosing module (559 lines), and `cg outline` stops at the module:
 
