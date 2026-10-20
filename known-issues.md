@@ -579,3 +579,54 @@ Exit status 0 both times. The impls at the top level of a file are outlined (`cg
 **Severity: medium.** It returns a correct-looking result 50x the size asked for, with no hint that a narrower symbol exists; reading the impl needed `sed -n` on the grep'd line.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-18.
+
+## 23. `.hlsl` and `.hlsli` files are not mapped to a language, so `cg outline` refuses them and `cg find` cannot name enclosing symbols
+
+HLSL is C-like and parses usefully as C++, but `cg` does not map the extensions, so every shader file needs `--lang` spelled out:
+
+```
+$ cd .research/repos/cs/package/Shaders     # Community Shaders source
+$ cg outline Lighting.hlsl
+error: cannot outline .../Lighting.hlsl: ast-grep does not recognise its language. Pass --lang to name it.
+$ echo $?
+2
+$ cg outline --lang cpp Lighting.hlsl | head -2
+Lighting.hlsl Cpp
+  36:8     struct VS_INPUT  [36-59]
+$ cg find GetTerrainHeight .
+Lighting.hlsl
+  1383:38  -   unusedHeight = ExtendedMaterials::GetTerrainHeight(...)
+```
+
+`cg find` still matches, but the enclosing-symbol column is `-` for every HLSL hit, which is the information `cg find` exists to add.
+
+**Severity: low.** `--lang cpp` works for `outline`; but a shader codebase (Community Shaders ships 114 `.hlsl`/`.hlsli` files) loses the enclosing symbols on every `find`, and the first `outline` always fails.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-20.
+
+## 24. `cg show FILE@name` on a C++ member declared in-class and defined out of line returns the one-line declaration, labelled "definition"
+
+When a struct declares a member function and the definition follows outside the class
+(`CreatureTable CreatureTableParser::parse(...) { ... }`), the bare name resolves to the in-class
+declaration and reports it as the definition:
+
+```
+$ cd skyrim-mod/runtime
+$ cg show core/src/creatures.cpp@parse | head -2
+core/src/creatures.cpp:77  fn parse (definition of parse, 1 lines)
+77|     static CreatureTable parse(const toml::table& root);
+$ cg show "core/src/creatures.cpp@CreatureTableParser::parse" | head -1
+core/src/creatures.cpp:117-175  fn CreatureTableParser::parse (definition of CreatureTableParser::parse, 59 lines)
+$ cg outline core/src/creatures.cpp | grep parse
+    77:26    fn     parse
+  117:15   fn     CreatureTableParser::parse  [117-175]
+```
+
+The qualified name works; the bare name picks the declaration even though the only body is the
+out-of-line one, and the header line calls a 1-line prototype a "definition".
+
+**Severity: medium.** The answer looks complete and is the wrong symbol: a reader asking for the
+function body gets its prototype, with no hint that a 59-line definition exists. For C++ the bare
+name should prefer the symbol with a body, or list both.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-20.
