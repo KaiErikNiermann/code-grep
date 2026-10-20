@@ -40,7 +40,7 @@ _LANG_GLOBS: Final[dict[str, tuple[str, ...]]] = {
     "javascript": ("*.js", "*.mjs", "*.cjs", "*.jsx"),
     "go": ("*.go",),
     "c": ("*.c", "*.h"),
-    "cpp": ("*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hh"),
+    "cpp": ("*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hh", "*.hlsl", "*.hlsli"),
     "java": ("*.java",),
     "ruby": ("*.rb",),
     "ocaml": ("*.ml", "*.mli"),

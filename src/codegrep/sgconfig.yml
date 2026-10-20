@@ -1,0 +1,7 @@
+# Passed to every ast-grep call. ast-grep infers a language only from the
+# extensions it was built with, even for a file named explicitly with --lang, and
+# extends that set only through this config's languageGlobs. Keep the globs in
+# step with _EXT_LANG in astgrep.py.
+ruleDirs: []
+languageGlobs:
+  cpp: ["*.hlsl", "*.hlsli"]

@@ -70,6 +70,9 @@ _EXT_LANG: Final[dict[str, str]] = {
     ".cxx": "cpp",
     ".hpp": "cpp",
     ".hh": "cpp",
+    # HLSL is C-like and tree-sitter-cpp parses its functions and structs usefully.
+    ".hlsl": "cpp",
+    ".hlsli": "cpp",
     ".hs": "haskell",
     ".java": "java",
     ".rb": "ruby",
@@ -102,6 +105,9 @@ UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml"})
 # and search work, structure does not. Reported so a caller can explain an
 # empty outline rather than implying the file has no definitions.
 NO_OUTLINE_RULES: Final[frozenset[str]] = frozenset({"haskell"})
+
+# Extensions ast-grep does not know, mapped to a language; the file says why it is needed.
+_SG_CONFIG: Final = Path(__file__).with_name("sgconfig.yml")
 
 # Extra outline rules added on top of ast-grep's defaults; the file says what they fix.
 _OUTLINE_RULES: Final = Path(__file__).with_name("outline_rules.yml")
@@ -204,7 +210,7 @@ def _check_language(lang: str | None) -> None:
 
 def _run(args: list[str], *, stdin: str | None = None) -> str:
     proc = subprocess.run(
-        [binary(), *args],
+        [binary(), args[0], "--config", str(_SG_CONFIG), *args[1:]],
         input=stdin,
         capture_output=True,
         text=True,
