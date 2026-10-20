@@ -719,3 +719,96 @@ class TestIssue22NestedRustModules:
         for sym in _outline(NESTED_RS).flat():
             text = lines[sym.position.line - 1]
             assert text[sym.position.character - 1 :].startswith(sym.name), sym
+
+
+# --- 23. `.hlsl` and `.hlsli` are parsed as C++ ----------------------------------
+
+HLSL = FIXTURES / "hlsl"
+
+
+class TestIssue23Hlsl:
+    @pytest.mark.parametrize(
+        ("name", "symbols"),
+        [
+            ("lighting.hlsl", ["VS_INPUT", "GetTerrainHeight", "main"]),
+            ("common.hlsli", ["Saturate01"]),
+        ],
+    )
+    def test_file_outlines_without_lang(
+        self, name: str, symbols: list[str], has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(HLSL / name)
+        assert o.language == "Cpp"
+        assert [s.name for s in o.symbols] == symbols
+
+    def test_directory_outline_includes_shaders(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        files = {Path(o.file).name for o in astgrep.outline((str(HLSL),))}
+        assert files == {"lighting.hlsl", "common.hlsli"}
+
+    def test_find_names_the_enclosing_function(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["find", "GetTerrainHeight", str(HLSL)], monkeypatch, capsys)
+        assert code == 0
+        assert "fn main" in out
+        assert "fn GetTerrainHeight" in out
+
+    @pytest.mark.parametrize("lang", [[], ["--lang", "cpp"]])
+    def test_ast_reaches_shaders(
+        self,
+        lang: list[str],
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        target = str(HLSL) if lang else str(HLSL / "lighting.hlsl")
+        code, out, _ = _cg(["ast", *lang, "GetTerrainHeight($$$)", target], monkeypatch, capsys)
+        assert code == 0
+        assert "lighting.hlsl" in out
+        assert "15:15" in out
+
+    def test_find_lang_cpp_includes_shaders(self) -> None:
+        assert "*.hlsl" in search._LANG_GLOBS["cpp"]  # pyright: ignore[reportPrivateUsage]
+        assert "*.hlsli" in search._LANG_GLOBS["cpp"]  # pyright: ignore[reportPrivateUsage]
+
+
+# --- 24. a bare C++ member name resolves to its out-of-line body -----------------
+
+PARSER_CPP = FIXTURES / "scoped" / "parser.cpp"
+LOOKALIKE_CPP = FIXTURES / "scoped" / "lookalike.cpp"
+
+
+class TestIssue24OutOfLineMember:
+    @pytest.mark.parametrize(
+        ("file", "target", "header"),
+        [
+            (PARSER_CPP, "parse", ":8-12  fn TableParser::parse"),  # the issue's repro
+            (PARSER_CPP, "TableParser.parse", ":8-12  fn TableParser::parse"),
+            (PARSER_CPP, "TableParser::parse", ":8-12  fn TableParser::parse"),
+            (PARSER_CPP, "count", ":5  fn count"),  # inline body stays in-class
+            # `OtherTableParser::parse` ends with `TableParser::parse` but is not it.
+            (LOOKALIKE_CPP, "parse", ":5  fn parse"),
+            (LOOKALIKE_CPP, "TableParser.parse", ":5  fn parse"),
+            (LOOKALIKE_CPP, "OtherTableParser.parse", ":12-15  fn OtherTableParser::parse"),
+        ],
+    )
+    def test_member_resolves_to_its_body(
+        self,
+        file: Path,
+        target: str,
+        header: str,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{file}@{target}"], monkeypatch, capsys)
+        assert code == 0
+        assert header in out.splitlines()[0]

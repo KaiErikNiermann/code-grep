@@ -96,6 +96,24 @@ def _qualified(flat: tuple[Symbol, ...], name: str) -> Symbol | None:
     return cands[0] if len({s.name for s in cands}) == 1 else None
 
 
+def _out_of_line(flat: tuple[Symbol, ...], member: Symbol) -> Symbol | None:
+    """The `Parent::member` definition of a C++ member declared inside `Parent`.
+
+    C++ forbids defining a member twice, so when the out-of-line `Parent::member`
+    exists the in-class item is only its prototype and the body lives there.
+    """
+    parents = (p.name for p in flat if any(m is member for m in p.members))
+    return next(
+        (
+            s
+            for qual in (f"{parent}::{member.name}" for parent in parents)
+            for s in flat
+            if s.name == qual or s.name.endswith(f"::{qual}")
+        ),
+        None,
+    )
+
+
 def _find_symbol(outline: Outline, name: str) -> Symbol | None:
     """Resolve a symbol by exact name, `Class.method`, `Scope::name`, or a `*` suffix.
 
@@ -105,9 +123,9 @@ def _find_symbol(outline: Outline, name: str) -> Symbol | None:
     """
     flat = outline.flat()
     if (hit := _exact(flat, name)) is not None:
-        return hit
+        return _out_of_line(flat, hit) or hit
     if "." in name and (hit := _dotted(outline, name)) is not None:
-        return hit
+        return _out_of_line(flat, hit) or hit
     if (hit := _qualified(flat, name)) is not None:
         return hit
     if name.endswith("*"):
