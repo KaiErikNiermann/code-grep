@@ -580,7 +580,9 @@ Exit status 0 both times. The impls at the top level of a file are outlined (`cg
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-18.
 
-## 23. `.hlsl` and `.hlsli` files are not mapped to a language, so `cg outline` refuses them and `cg find` cannot name enclosing symbols
+## ~~23. `.hlsl` and `.hlsli` files are not mapped to a language, so `cg outline` refuses them and `cg find` cannot name enclosing symbols~~
+
+**Fixed** in `83d6476`. `.hlsl` and `.hlsli` map to `cpp` in `_EXT_LANG` (`src/codegrep/astgrep.py`) and `_LANG_GLOBS` (`src/codegrep/search.py`). Since ast-grep skips an extension it was not built with even under `--lang`, a bundled `src/codegrep/sgconfig.yml` adds them through `languageGlobs` and is passed with `--config` to every ast-grep call. File and directory outlines, `cg ast` and `cg find --lang cpp` now reach shaders, and `cg find GetTerrainHeight` names `fn main` as the enclosing symbol.
 
 HLSL is C-like and parses usefully as C++, but `cg` does not map the extensions, so every shader file needs `--lang` spelled out:
 
@@ -604,7 +606,9 @@ Lighting.hlsl
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-20.
 
-## 24. `cg show FILE@name` on a C++ member declared in-class and defined out of line returns the one-line declaration, labelled "definition"
+## ~~24. `cg show FILE@name` on a C++ member declared in-class and defined out of line returns the one-line declaration, labelled "definition"~~
+
+**Fixed** in `943ff63`. `_out_of_line` in `src/codegrep/show.py`: when an exact or dotted match is a member of `Parent` and the outline has `Parent::name` (or `…::Parent::name`), that out-of-line definition is returned, since C++ forbids defining a member twice. On the repro shape, `@parse` prints `8-12  fn TableParser::parse`; a member with an inline body (`@count`) and a lookalike scope (`OtherTableParser::parse` is not `TableParser::parse`) are unchanged.
 
 When a struct declares a member function and the definition follows outside the class
 (`CreatureTable CreatureTableParser::parse(...) { ... }`), the bare name resolves to the in-class
