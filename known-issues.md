@@ -634,3 +634,28 @@ function body gets its prototype, with no hint that a 59-line definition exists.
 name should prefer the symbol with a body, or list both.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-20.
+
+## 25. redscript (`.script`, `.reds`) is not mapped to a language, and `--lang swift` names every function `tion`
+
+Cyberpunk 2077's decompiled scripts (`CDPR-Modding-Documentation/Cyberpunk-Scripts`, 2077 `.script` files) and redscript mods (`.reds`) use a Swift-like syntax: `public export function OnGameAttach()`, `class NPCStatesComponent extends AINPCStatesComponent`. `cg` refuses them without `--lang`, and the nearest grammar mis-parses the `function` keyword:
+
+```
+$ cd Cyberpunk-Scripts/scripts
+$ cg outline cyberpunk/NPC/components/npcStateComponent.script
+error: cannot outline cyberpunk/NPC/components/npcStateComponent.script: ast-grep does not recognise its language. Pass --lang to name it.
+$ cg outline --lang swift cyberpunk/NPC/components/npcStateComponent.script | sed -n 4,6p
+  29:7     class  NPCStatesComponent  [29-587]
+    62:2     fn     tion  [62-83]
+    85:2     fn     tion  [85-88]
+$ sed -n 62p cyberpunk/NPC/components/npcStateComponent.script
+	public export function OnGameAttach()
+$ cg outline --lang rust cyberpunk/NPC/components/npcStateComponent.script | sed -n 5,6p
+    5:6      propertym_upperBodyState
+    6:6      propertym_upperBodyStateValid
+```
+
+Swift gets the classes and line ranges right but labels every method `tion` (it reads `func` and leaves the rest as the name), so `cg show FILE@OnGameAttach` cannot find anything. Rust and Kotlin are worse.
+
+**Severity: low.** Class ranges from `--lang swift` are usable for `sed`-free reading; but method names, `cg show FILE@name` and enclosing symbols in `cg find` are all lost on a whole game's script corpus.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
