@@ -635,7 +635,9 @@ name should prefer the symbol with a body, or list both.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-20.
 
-## 25. redscript (`.script`, `.reds`) is not mapped to a language, and `--lang swift` names every function `tion`
+## ~~25. redscript (`.script`, `.reds`) is not mapped to a language, and `--lang swift` names every function `tion`~~
+
+**Fixed** in `d9ebe48`. `.script` and `.reds` map to `swift` in `_EXT_LANG`, `_LANG_GLOBS` and `sgconfig.yml`. Before ast-grep parses one, `src/codegrep/redscript.py` rewrites its declarations into the nearest Swift (`function`/`event`/`cast`/`operator` headers, modifiers Swift lacks, `extends`, `default`/`hint` fields, `weak<T>`, `T[ 8 ]`, attribute lines, enum members) and empties function bodies, line for line, so nothing inside a body can end the class. Signatures are read back from the real file, and a directory outline lists every top-level name, since redscript marks no type `public`. On all 2077 files of `Cyberpunk-Scripts` it recovers every one of the 53748 function, event, class, struct and enum declarations; `cg show FILE@OnGameAttach` returns lines 62-83.
 
 Cyberpunk 2077's decompiled scripts (`CDPR-Modding-Documentation/Cyberpunk-Scripts`, 2077 `.script` files) and redscript mods (`.reds`) use a Swift-like syntax: `public export function OnGameAttach()`, `class NPCStatesComponent extends AINPCStatesComponent`. `cg` refuses them without `--lang`, and the nearest grammar mis-parses the `function` keyword:
 
