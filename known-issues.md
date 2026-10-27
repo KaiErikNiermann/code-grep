@@ -661,3 +661,23 @@ Swift gets the classes and line ranges right but labels every method `tion` (it 
 **Severity: low.** Class ranges from `--lang swift` are usable for `sed`-free reading; but method names, `cg show FILE@name` and enclosing symbols in `cg find` are all lost on a whole game's script corpus.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
+
+## 26. `cg find` rejects `-n` and `-r`, the two flags of the `grep -rn` habit it replaces
+
+`cg find` is advertised as the replacement for `grep -rn`, and #4 and #12 already accept grep's context, type, `-F` and `-w` flags. The two flags in the habit itself are still usage errors, though `cg find` always recurses and always prints line numbers:
+
+```
+$ cg find -rn _EXT_LANG src
+Usage: cg find [OPTIONS] {pattern} [paths]...
+Try 'cg find --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such option: -r                                                           │
+$ cg find -n _EXT_LANG src            # exit 2
+│ No such option: -n                                                           │
+$ cg find --line-number _EXT_LANG src
+│ No such option: --line-number                                                │
+```
+
+**Severity: low.** It is a loud failure, not a silent one, but it costs a retry every time the habit fires, and the habit is exactly the one `cg find` exists to replace.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
