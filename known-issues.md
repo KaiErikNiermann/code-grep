@@ -662,7 +662,9 @@ Swift gets the classes and line ranges right but labels every method `tion` (it 
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
 
-## 26. `cg find` rejects `-n` and `-r`, the two flags of the `grep -rn` habit it replaces
+## ~~26. `cg find` rejects `-n` and `-r`, the two flags of the `grep -rn` habit it replaces~~
+
+**Fixed** in `9cdff05`. `-n`/`--line-number` and `-r`/`-R`/`--recursive` are hidden options of `cg find` that change nothing, so `cg find -rn PAT` prints the same as `cg find PAT`.
 
 `cg find` is advertised as the replacement for `grep -rn`, and #4 and #12 already accept grep's context, type, `-F` and `-w` flags. The two flags in the habit itself are still usage errors, though `cg find` always recurses and always prints line numbers:
 
