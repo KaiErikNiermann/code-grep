@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep, search
+from codegrep import astgrep, redscript, search
 from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Hit, Outline
@@ -812,3 +812,101 @@ class TestIssue24OutOfLineMember:
         code, out, _ = _cg(["show", f"{file}@{target}"], monkeypatch, capsys)
         assert code == 0
         assert header in out.splitlines()[0]
+
+
+# --- 25. redscript (`.script`, `.reds`) is read as Swift ---------------------------
+
+REDSCRIPT = FIXTURES / "redscript"
+NPC_SCRIPT = REDSCRIPT / "npcState.script"
+MOD_REDS = REDSCRIPT / "CoverTweaks.reds"
+
+
+class TestIssue25Redscript:
+    @pytest.mark.parametrize(
+        ("file", "symbols"),
+        [
+            (
+                NPC_SCRIPT,
+                [
+                    "ECoverPhase",
+                    "StatHandle",
+                    "FromName",  # body-less `import` declaration
+                    "GetGlobalStats",
+                    "cast",
+                    "operator",
+                    "NPCStateSignal",
+                    "NPCStatesComponent",
+                    "OnGameAttach",  # the issue's `tion`
+                    "OnStateChanged",  # `event`
+                    "GetOwner",
+                    "IsInCombat",
+                ],
+            ),
+            (MOD_REDS, ["CoverTweaksConfig", "IsEnabled", "OnStateChanged", "CoverTweaksLog"]),
+        ],
+    )
+    def test_file_outlines_every_definition(
+        self, file: Path, symbols: list[str], has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(file)
+        assert o.language == "Swift"
+        assert [s.name for o_sym in o.symbols for s in o_sym.walk()] == symbols
+
+    @pytest.mark.parametrize("file", [NPC_SCRIPT, MOD_REDS])
+    def test_positions_and_signatures_come_from_the_real_file(
+        self, file: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        lines = file.read_text().splitlines()
+        for sym in (s for top in _outline(file).symbols for s in top.walk()):
+            text = lines[sym.position.line - 1]
+            assert text[sym.position.character - 1 :].startswith(sym.name), sym
+            assert sym.signature == text.strip(), sym
+
+    def test_class_spans_the_whole_body(self, has_ast_grep: bool) -> None:
+        # `default m = v;`, `weak< T >`, `T[ 8 ]` and attribute lines each ended
+        # the class early under tree-sitter-swift.
+        _need(has_ast_grep, "ast-grep")
+        cls = next(s for s in _outline(NPC_SCRIPT).symbols if s.name == "NPCStatesComponent")
+        assert (cls.span.start, cls.span.end) == (26, 63)
+        assert cls.signature == "class NPCStatesComponent extends AINetStateComponent"
+
+    def test_show_by_name(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{NPC_SCRIPT}@OnGameAttach"], monkeypatch, capsys)
+        assert code == 0
+        assert ":37-41  fn OnGameAttach" in out.splitlines()[0]
+
+    def test_find_names_the_enclosing_symbol(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["find", "m_inCombat = false", str(REDSCRIPT)], monkeypatch, capsys)
+        assert code == 0
+        assert "fn OnStateChanged" in out
+
+    def test_directory_outline_lists_unexported_top_level(self, has_ast_grep: bool) -> None:
+        # Swift's `exports` keeps only `public` items; redscript marks no type public.
+        _need(has_ast_grep, "ast-grep")
+        by_file = {Path(o.file).name: o for o in astgrep.outline((str(REDSCRIPT),))}
+        npc = by_file["npcState.script"]
+        assert "NPCStatesComponent" in [s.name for s in npc.symbols]
+        assert all(not s.members for s in npc.symbols)
+
+    @pytest.mark.parametrize("file", [NPC_SCRIPT, MOD_REDS])
+    def test_rewrite_keeps_every_line(self, file: Path) -> None:
+        source = file.read_text()
+        assert redscript.as_swift(source).count("\n") == source.count("\n")
+
+    def test_find_lang_swift_includes_redscript(self) -> None:
+        assert "*.script" in search._LANG_GLOBS["swift"]  # pyright: ignore[reportPrivateUsage]
+        assert "*.reds" in search._LANG_GLOBS["swift"]  # pyright: ignore[reportPrivateUsage]

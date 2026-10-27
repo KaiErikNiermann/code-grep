@@ -1,0 +1,63 @@
+enum ECoverPhase
+{
+	Idle = 0,
+	Entering = 1,
+	Count = 2,
+}
+
+importonly struct StatHandle
+{
+	public import static function FromName( name : CName ) : StatHandle;
+}
+
+import function GetGlobalStats() : StatHandle;
+
+import implicit cast ( h : StatHandle ) : Int32;
+
+operator+( a : StatHandle, b : StatHandle ) : StatHandle
+{
+	return a;
+}
+
+class NPCStateSignal extends TaggedSignalUserData
+{
+}
+
+class NPCStatesComponent extends AINetStateComponent
+{
+	private var m_owner : weak< GameObject >;
+	private var m_results : Int32[ 8 ];
+	private var m_featureName : CName;
+	default m_featureName = 'highLevelState';
+	[ category = "debug" ][ tooltip = "[ OPTIONAL ] shown in the editor" ]
+	instanceeditable var m_debugDraw : Bool;
+	hint m_debugDraw = "Draws the state above the NPC's head.";
+	private var m_inCombat : Bool;
+
+	public export function OnGameAttach()
+	{
+		m_featureName = 'upperBodyState';
+		if( m_inCombat ) { Log( "}" ); }
+	}
+
+	protected event OnStateChanged( evt : NPCStateSignal ) : Bool
+	{
+		switch( m_featureName )
+		{
+			case 'highLevelState':
+				m_inCombat = ( ( Bool )( evt ) );
+			break;
+			default:
+				m_inCombat = false;
+		}
+		return true;
+	}
+
+	public import const function GetOwner() : weak< GameObject >;
+
+	public const function IsInCombat( opt strict : Bool, out reason : String ) : Bool
+	{
+		return m_inCombat;
+	}
+
+}

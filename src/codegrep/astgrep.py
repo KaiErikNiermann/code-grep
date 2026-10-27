@@ -15,11 +15,12 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterable
+from dataclasses import replace
 from itertools import chain
 from pathlib import Path
 from typing import Final
 
-from codegrep import jsonio
+from codegrep import jsonio, redscript
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
@@ -85,6 +86,9 @@ _EXT_LANG: Final[dict[str, str]] = {
     ".kt": "kotlin",
     ".scala": "scala",
     ".swift": "swift",
+    # redscript (Cyberpunk 2077) is Swift-like; `redscript.as_swift` closes the gap.
+    ".script": "swift",
+    ".reds": "swift",
     ".php": "php",
     ".cs": "csharp",
     ".html": "html",
@@ -326,13 +330,50 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str]) -> Outline:
     path = jsonio.get_str(entry, "path")
     language = jsonio.get_str(entry, "language")
     items = jsonio.get_array(entry, "items")
-    if (c_lang := _C_FAMILY.get(language)) and (source := _without_statement_macros(path)):
-        stdin_args = [*_OUTLINE_ARGS, *items_mode, "--stdin", "--lang", c_lang]
-        reparsed = _outline_records(_run(stdin_args, stdin=source))
+    redscript_file = _is_redscript(path, language)
+    if rewritten := _rewritten_source(path, language):
+        # redscript has no `public` on a type and no modules: every top-level name is
+        # global, but Swift's `exports` keeps only what is marked `public`.
+        mode = ["--items", "structure"] if items_mode and redscript_file else items_mode
+        stdin_args = [*_OUTLINE_ARGS, *mode, "--stdin", "--lang", rewritten[0]]
+        reparsed = _outline_records(_run(stdin_args, stdin=rewritten[1]))
         items = jsonio.get_array(jsonio.obj(reparsed[0]), "items") if reparsed else []
     if language == "Rust" and not items_mode:
         items = _with_module_bodies(path, items)
-    return _outline_from_items(path, language, items)
+    outline = _outline_from_items(path, language, items)
+    if redscript_file:
+        symbols = _with_source_signatures(outline.symbols)
+        # A directory outline lists no members, as ast-grep's own does for a path.
+        if items_mode:
+            symbols = tuple(replace(s, members=()) for s in symbols)
+        return replace(outline, symbols=symbols)
+    return outline
+
+
+def _is_redscript(path: str, language: str) -> bool:
+    return language == "Swift" and Path(path).suffix.lower() in redscript.EXTENSIONS
+
+
+def _rewritten_source(path: str, language: str) -> tuple[str, str] | None:
+    """`(--lang, source)` to re-parse `path` from, when its own text misleads the grammar."""
+    if c_lang := _C_FAMILY.get(language):
+        source = _without_statement_macros(path)
+        return (c_lang, source) if source else None
+    if _is_redscript(path, language) and (source := _source(path)) is not None:
+        return "swift", redscript.as_swift(source)
+    return None
+
+
+def _with_source_signatures(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...]:
+    """`symbols` with each signature read from the real file, not the re-parsed rewrite."""
+    return tuple(
+        replace(
+            s,
+            signature=(_lines(s.file)[s.name_line - 1 : s.name_line] or ("",))[0].strip(),
+            members=_with_source_signatures(s.members),
+        )
+        for s in symbols
+    )
 
 
 def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:

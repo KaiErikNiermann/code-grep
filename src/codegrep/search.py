@@ -48,7 +48,7 @@ _LANG_GLOBS: Final[dict[str, tuple[str, ...]]] = {
     "elixir": ("*.ex", "*.exs"),
     "kotlin": ("*.kt",),
     "scala": ("*.scala",),
-    "swift": ("*.swift",),
+    "swift": ("*.swift", "*.script", "*.reds"),
     "php": ("*.php",),
     "csharp": ("*.cs",),
 }

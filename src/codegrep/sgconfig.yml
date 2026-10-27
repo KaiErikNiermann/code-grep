@@ -5,3 +5,4 @@
 ruleDirs: []
 languageGlobs:
   cpp: ["*.hlsl", "*.hlsli"]
+  swift: ["*.script", "*.reds"]
