@@ -910,3 +910,24 @@ class TestIssue25Redscript:
     def test_find_lang_swift_includes_redscript(self) -> None:
         assert "*.script" in search._LANG_GLOBS["swift"]  # pyright: ignore[reportPrivateUsage]
         assert "*.reds" in search._LANG_GLOBS["swift"]  # pyright: ignore[reportPrivateUsage]
+
+
+# --- 26. `cg find` accepts grep's `-n` and `-r` --------------------------------------
+
+
+class TestIssue26GrepRnFlags:
+    @pytest.mark.parametrize(
+        "flags", [["-n"], ["-r"], ["-R"], ["-rn"], ["-nr"], ["--line-number", "--recursive"]]
+    )
+    def test_flags_change_nothing(
+        self,
+        flags: list[str],
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "ripgrep")
+        target = str(REDSCRIPT)
+        plain = _cg(["find", "m_inCombat", target], monkeypatch, capsys)
+        assert plain[0] == 0
+        assert _cg(["find", *flags, "m_inCombat", target], monkeypatch, capsys) == plain

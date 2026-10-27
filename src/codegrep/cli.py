@@ -198,6 +198,14 @@ def find_cmd(
         bool, typer.Option("--quiet", "-q", help="Locations only, no matched text.")
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+    # `grep -rn` is the habit this replaces; `find` always recurses and always
+    # prints line numbers, so both flags are accepted and change nothing.
+    line_number: Annotated[
+        bool, typer.Option("--line-number", "-n", hidden=True, help="Always on.")
+    ] = False,
+    recursive: Annotated[
+        bool, typer.Option("--recursive", "-r", "-R", hidden=True, help="Always on.")
+    ] = False,
 ) -> None:
     r"""Text search whose results say which definition each match is inside.
 
@@ -208,6 +216,7 @@ def find_cmd(
     The engine is ripgrep, so patterns are Rust regex (ERE-flavoured), not
     grep's BRE: alternation is `a|b`, and `a\|b` matches a literal pipe.
     """
+    del line_number, recursive
     opts = SearchOptions(
         ignore_case=ignore_case,
         fixed_string=fixed,
