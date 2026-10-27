@@ -23,14 +23,17 @@ EXTENSIONS: Final = frozenset({".script", ".reds"})
 # (`import`, `native`, `const`, `cb`, `exec`, ...) is dropped.
 _SWIFT_MODIFIERS: Final = frozenset({"public", "private", "static", "final", "override"})
 
+# Each pattern runs over every line of a file, so none may backtrack more than
+# linearly on a long one: quantifiers that could trade characters are possessive,
+# and a function's tail after its last `)` is taken whole and split in Python.
 _WS: Final = r"[^\S\n]"
-_MODS: Final = rf"(?P<indent>{_WS}*)(?P<mods>(?:\w+{_WS}+)*?)"
+_MODS: Final = rf"(?P<indent>{_WS}*+)(?P<mods>(?:\w+{_WS}+)*?)"
 
 # `<modifiers> function|event|func Name(<params>) [: Ret | -> Ret] ;|{` on one line,
 # and the same for a `cast` or `operator+`, which is named after its keyword.
 _FUNCTION: Final = re.compile(
-    rf"^{_MODS}(?:(?:function|event|func)(?P<name>{_WS}+\w+{_WS}*)|(?P<op>cast|operator)\S*?{_WS}*)"
-    rf"\((?P<params>[^\n]*)\){_WS}*(?:(?::|->){_WS}*(?P<ret>[^\n;{{]*?))?{_WS}*(?P<end>;|\{{|$)",
+    rf"^{_MODS}(?:(?:function|event|func)(?P<name>{_WS}++\w++{_WS}*+)"
+    rf"|(?P<op>cast|operator)[^\s(]*+{_WS}*+)\((?P<params>[^\n]*)\)(?P<tail>[^\n()]*+)$",
     re.MULTILINE,
 )
 # `<modifiers> class|struct|enum Name [extends Base]`.
@@ -57,13 +60,16 @@ _DROPPED_LINE: Final = re.compile(
     re.MULTILINE,
 )
 # An enum body. Swift wants `case` before each member.
-_ENUM_BODY: Final = re.compile(r"(\benum\s+\w+[^{;]*\{)([^{}]*)\}")
+_ENUM_BODY: Final = re.compile(r"(\benum\s++\w++[^{;]*+\{)([^{}]*+)\}")
 _ENUM_MEMBER: Final = re.compile(rf"^({_WS}*)(\w+)[^\n]*$", re.MULTILINE)
 # What a brace scan must step over: strings, CName literals and comments.
 _BRACE_TOKEN: Final = re.compile(
     r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*.*?\*/|[{}]", re.DOTALL
 )
-_BODY_START: Final = re.compile(r"^[^\S\n]*(?:\w+[^\S\n]+)*func\b[^\n;]*?\)[^\n;{]*\s*\{", re.M)
+# A rewritten function header, with its `{` on the same line or the next.
+_BODY_START: Final = re.compile(
+    rf"^{_WS}*+(?:\w+{_WS}+)*?func\b[^\n{{;]*+(?:\{{|\n{_WS}*+\{{)", re.MULTILINE
+)
 
 
 def _swift_mods(mods: str) -> str:
@@ -72,10 +78,15 @@ def _swift_mods(mods: str) -> str:
 
 def _function(m: re.Match[str]) -> str:
     params = _PARAM_QUALIFIER.sub("", m["params"])
-    ret = f" -> {m['ret']}" if m["ret"] else ""
-    body = "{}" if m["end"] == ";" else m["end"]
+    tail = m["tail"]
+    # The header ends at its `;` (a body-less declaration) or `{`, else at the line's end.
+    cut = min((i for i in (tail.find(";"), tail.find("{")) if i >= 0), default=len(tail))
+    ret = tail[:cut].strip()
+    ret = f" -> {ret.lstrip(':-> ')}" if ret.startswith((":", "->")) else ""
+    body = {";": "{}", "{": "{"}.get(tail[cut : cut + 1], "")
     name = m["name"] or f" {m['op']}"
-    return f"{m['indent']}{_swift_mods(m['mods'])}func{name}({params}){ret} {body}"
+    head = f"{m['indent']}{_swift_mods(m['mods'])}func{name}({params}){ret}"
+    return f"{head} {body}{tail[cut + 1 :]}"
 
 
 def _type(m: re.Match[str]) -> str:
