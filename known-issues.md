@@ -725,3 +725,25 @@ main.gd Python
 **Severity: low.** The refusal is honest. The `--lang python` output is not: it looks like a complete outline of a file with two symbols. A tree-sitter grammar exists (`tree-sitter-gdscript`, PrestonKnopp/tree-sitter-gdscript), so `.gd` could be mapped properly.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-28.
+
+## 29. A C prototype is missing from the outline, and each `struct T` parameter in it is listed as a struct, all at the first one's column
+
+A top-level function declaration (a prototype, as in every header) is not outlined. The `struct point` types in its parameter list are, one per parameter, with no range, and both are placed on the first parameter's `struct`:
+
+```
+$ printf 'struct point { int x; };\n\nint point_dist(const struct point *a, const struct point *b);\n' > p.h
+$ cg outline p.h; echo "exit $?"
+p.h C
+  1:8      struct point
+    1:20     field  x
+  3:29     struct point
+  3:29     struct point
+4 symbol(s)
+exit 0
+```
+
+Raw `ast-grep outline --json=compact p.h` (0.51.0) returns the same three `struct_specifier` items, at columns 0, 21 and 44, and nothing for `point_dist`, so the entries come from ast-grep's default C rules. The shared `3:29` is `cg`'s: the name search for the second parameter finds the first `point` on the line.
+
+**Severity: medium.** A header outline is mostly prototypes. Here it lists none of them and, in their place, one false `struct` per struct-typed parameter, which in a real header (CPython's `Include/`, most of `libseccomp`) outnumbers the real definitions. Seen while fixing 27, on `tests/fixtures/cpp_header/plain_c/plain.h` before its prototype was dropped.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-03.
