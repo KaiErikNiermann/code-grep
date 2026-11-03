@@ -684,7 +684,9 @@ $ cg find --line-number _EXT_LANG src
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
 
-## 27. `.h` is outlined as C, so every C++ `enum class` in a header is named `class` and loses its range
+## ~~27. `.h` is outlined as C, so every C++ `enum class` in a header is named `class` and loses its range~~
+
+**Fixed** in `d565ccd`. A `.h` that ast-grep outlines as C is re-parsed as C++ when a `.cpp`, `.cc`, `.cxx` or `.c++` of the same name sits beside it, or, with no `.c` beside it, when its code (comments and string literals dropped) has `namespace`, `template <`, an access label, `using namespace`, `enum class`, a class definition, `std::` or an extensionless standard include. The outline then says `Cpp`; `A/ActorState.h` lists `ACTOR_LIFE_STATE [7-18]` with its enumerators. `--lang c` is never overridden. Of CPython's 647 headers, 4 switch, all dual C/C++ headers with the same symbols under either grammar; sqlite and libseccomp switch none.
 
 A C++ header is parsed with the C grammar by default. In C++-only syntax the C parser recovers badly: `enum class ACTOR_LIFE_STATE : std::uint32_t { ... }` comes out as an `enum` named `class`, with no line range and none of its enumerators. CommonLibSSE-NG's `include/RE/` (a few thousand `.h` files, all C++) is affected throughout:
 
@@ -707,7 +709,9 @@ Structs and member functions in the same file come out right under the C grammar
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
 
-## 28. GDScript (`.gd`) is not supported, and `--lang python` gives a near-empty outline that looks valid
+## ~~28. GDScript (`.gd`) is not supported, and `--lang python` gives a near-empty outline that looks valid~~
+
+**Fixed** in `1f02035`. `src/codegrep/gdscript.py` outlines `.gd` files (and any file named with `--lang gdscript`) with py-tree-sitter and the `tree-sitter-gdscript` wheel: `class_name`, signals, enums, constants, variables, functions and inner classes with their members. Directories are walked for `.gd` files with `rg --files`. `cg show` and `cg find` follow from the outline, `cg find --lang gdscript` globs `*.gd`, and `cg ast` refuses GDScript with a reason, since ast-grep still cannot parse it. `cg outline main.gd` lists 82 symbols; the project's directory outline, 595. py-tree-sitter is held below 0.26, whose 0.26.0 release segfaults walking the tree (`.upstream-issues/py-tree-sitter-point-use-after-free-segfault-2026-11-03.md`).
 
 Godot's GDScript has no grammar in `cg`. Outlining a `.gd` file fails, and the nearest-looking override parses it as Python, which recovers on two top-level lines and silently drops every `func`:
 
