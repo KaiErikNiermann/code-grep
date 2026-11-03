@@ -129,13 +129,16 @@ class TestCOutline:
         f = tmp_path / "m.c"
         src = "a;\r\n  Py_BEGIN_ALLOW_THREADS\n  Py_END_ALLOW_THREADS x;\n"
         f.write_bytes(src.encode())
-        out = astgrep._without_statement_macros(str(f))  # pyright: ignore[reportPrivateUsage]
-        assert out is not None
+        # Read as the outline reads it: no newline translation, so `\r\n` survives.
+        source = astgrep._source(str(f))  # pyright: ignore[reportPrivateUsage]
+        assert source is not None
+        out = astgrep._without_statement_macros(source)  # pyright: ignore[reportPrivateUsage]
         assert [len(line) for line in out.split("\n")] == [len(line) for line in src.split("\n")]
         assert out.split("\n")[1].strip() == "{"
 
     def test_file_without_macros_is_not_rewritten(self, py_file: Path) -> None:
-        assert astgrep._without_statement_macros(str(py_file)) is None  # pyright: ignore[reportPrivateUsage]
+        rewritten = astgrep._rewritten_source(str(py_file), "C", explicit_lang=False)  # pyright: ignore[reportPrivateUsage]
+        assert rewritten is None
 
 
 class TestFind:

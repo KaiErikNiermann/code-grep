@@ -141,6 +141,21 @@ _STATEMENT_MACRO_RE: Final = re.compile(r"\b(?:" + "|".join(_STATEMENT_MACROS) +
 # ast-grep's outline `language` value -> its `--lang` name, for the C family.
 _C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
 
+# A `.h` file is C to ast-grep, but in C++ headers the C grammar recovers badly:
+# `enum class E : T {...}` becomes an enum named `class` with no body. A header
+# is read as C++ when a source file beside it is C++, or, failing that, when its
+# code (comments and string literals dropped) uses syntax C has none of.
+_CPP_SOURCE_SUFFIXES: Final = (".cpp", ".cc", ".cxx", ".c++")
+_C_NOT_CODE: Final = re.compile(
+    r"/\*.*?\*/|//[^\n]*+|\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\\\n]|\\.)*+'", re.DOTALL
+)
+_CPP_ONLY_SYNTAX: Final = re.compile(
+    r"^[^\S\n]*+(?:namespace\b|template[^\S\n]*+<|(?:public|private|protected)[^\S\n]*+:"
+    r"|using[^\S\n]++namespace\b|\#[^\S\n]*+include[^\S\n]*+<[a-z_]++>)"
+    r"|\benum[^\S\n]++(?:class|struct)\b|\bclass[^\S\n]++[A-Za-z_]\w*+[^;\n()]*?[:{]|\bstd::",
+    re.MULTILINE,
+)
+
 # Languages `ast-grep outline` parses but returns no items for (0.45.3), where a
 # `scan` rule on the node kind that defines a symbol recovers a flat outline.
 _OUTLINE_FALLBACK_KIND: Final[dict[str, str]] = {"bash": "function_definition"}
@@ -312,7 +327,7 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     # `--stdin` input counts as a file, so a re-parse asks for a directory's view.
     items_mode = ["--items", "exports"] if any(Path(p).is_dir() for p in paths) else []
     outlines = [
-        _outline_of_record(jsonio.obj(r), items_mode)
+        _outline_of_record(jsonio.obj(r), items_mode, explicit_lang=lang is not None)
         for r in _outline_records(_run([*args, *paths]))
     ]
     # ast-grep silently skips a file whose name does not tell it the language, so
@@ -326,42 +341,70 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     return tuple(outlines)
 
 
-def _outline_of_record(entry: JsonObject, items_mode: list[str]) -> Outline:
+def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lang: bool) -> Outline:
     path = jsonio.get_str(entry, "path")
     language = jsonio.get_str(entry, "language")
     items = jsonio.get_array(entry, "items")
     redscript_file = _is_redscript(path, language)
-    if rewritten := _rewritten_source(path, language):
-        # redscript has no `public` on a type and no modules: every top-level name is
-        # global, but Swift's `exports` keeps only what is marked `public`.
-        mode = ["--items", "structure"] if items_mode and redscript_file else items_mode
-        stdin_args = [*_OUTLINE_ARGS, *mode, "--stdin", "--lang", rewritten[0]]
-        reparsed = _outline_records(_run(stdin_args, stdin=rewritten[1]))
-        items = jsonio.get_array(jsonio.obj(reparsed[0]), "items") if reparsed else []
+    if rewritten := _rewritten_source(path, language, explicit_lang=explicit_lang):
+        language, items = _reparse(rewritten, items_mode, language, redscript_file=redscript_file)
     if language == "Rust" and not items_mode:
         items = _with_module_bodies(path, items)
     outline = _outline_from_items(path, language, items)
-    if redscript_file:
-        symbols = _with_source_signatures(outline.symbols)
-        # A directory outline lists no members, as ast-grep's own does for a path.
-        if items_mode:
-            symbols = tuple(replace(s, members=()) for s in symbols)
-        return replace(outline, symbols=symbols)
-    return outline
+    symbols = _with_source_signatures(outline.symbols) if redscript_file else outline.symbols
+    # A directory outline lists no members, as ast-grep's own does for a path, but
+    # a re-parse from stdin counts as a single file and lists them.
+    if rewritten and items_mode:
+        symbols = tuple(replace(s, members=()) for s in symbols)
+    return replace(outline, symbols=symbols)
+
+
+def _reparse(
+    rewritten: tuple[str, str], items_mode: list[str], language: str, *, redscript_file: bool
+) -> tuple[str, list[JsonValue]]:
+    """`(language, items)` of the outline of `rewritten`'s `(--lang, source)`, read from stdin."""
+    # redscript has no `public` on a type and no modules: every top-level name is
+    # global, but Swift's `exports` keeps only what is marked `public`.
+    mode = ["--items", "structure"] if items_mode and redscript_file else items_mode
+    stdin_args = [*_OUTLINE_ARGS, *mode, "--stdin", "--lang", rewritten[0]]
+    reparsed = _outline_records(_run(stdin_args, stdin=rewritten[1]))
+    record = jsonio.obj(reparsed[0]) if reparsed else {}
+    # A C++ header re-parsed from C reports the grammar that actually read it.
+    return jsonio.get_str(record, "language", language), jsonio.get_array(record, "items")
 
 
 def _is_redscript(path: str, language: str) -> bool:
     return language == "Swift" and Path(path).suffix.lower() in redscript.EXTENSIONS
 
 
-def _rewritten_source(path: str, language: str) -> tuple[str, str] | None:
-    """`(--lang, source)` to re-parse `path` from, when its own text misleads the grammar."""
+def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> tuple[str, str] | None:
+    """`(--lang, source)` to re-parse `path` from, when its own text misleads the grammar.
+
+    A `--lang` the caller named is kept: only an inferred C is promoted to C++.
+    """
     if c_lang := _C_FAMILY.get(language):
-        source = _without_statement_macros(path)
-        return (c_lang, source) if source else None
+        if (source := _source(path)) is None:
+            return None
+        as_cpp = c_lang == "c" and not explicit_lang and _is_cpp_header(path, source)
+        expanded = _without_statement_macros(source)
+        if not as_cpp and expanded == source:
+            return None
+        return ("cpp" if as_cpp else c_lang), expanded
     if _is_redscript(path, language) and (source := _source(path)) is not None:
         return "swift", redscript.as_swift(source)
     return None
+
+
+def _is_cpp_header(path: str, source: str) -> bool:
+    """Whether a `.h` file is C++: by the source file beside it, else by its syntax."""
+    file = Path(path)
+    if file.suffix.lower() != ".h":
+        return False
+    if file.with_suffix(".c").is_file():
+        return False
+    if any(file.with_suffix(s).is_file() for s in _CPP_SOURCE_SUFFIXES):
+        return True
+    return _CPP_ONLY_SYNTAX.search(_C_NOT_CODE.sub("", source)) is not None
 
 
 def _with_source_signatures(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...]:
@@ -550,18 +593,8 @@ def _outline_records(out: str) -> list[JsonValue]:
         raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
 
 
-def _without_statement_macros(file: str) -> str | None:
-    """`file`'s source with `_STATEMENT_MACROS` expanded, or None if it uses none.
-
-    A file that is not valid UTF-8 is left to ast-grep as it is: decoding it with
-    replacement characters would shift the byte columns ast-grep reports.
-    """
-    try:
-        source = Path(file).read_text(encoding="utf-8", newline="")
-    except (OSError, UnicodeDecodeError):
-        return None
-    if not _STATEMENT_MACRO_RE.search(source):
-        return None
+def _without_statement_macros(source: str) -> str:
+    """`source` with `_STATEMENT_MACROS` expanded, each padded to its own width."""
     return _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
 
 

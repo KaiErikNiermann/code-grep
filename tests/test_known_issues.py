@@ -931,3 +931,77 @@ class TestIssue26GrepRnFlags:
         plain = _cg(["find", "m_inCombat", target], monkeypatch, capsys)
         assert plain[0] == 0
         assert _cg(["find", *flags, "m_inCombat", target], monkeypatch, capsys) == plain
+
+
+# --- 27. a C++ `.h` header is outlined as C++ -----------------------------------------
+
+CPP_HEADER = FIXTURES / "cpp_header"
+ACTOR_STATE = CPP_HEADER / "by_syntax" / "ActorState.h"
+
+
+class TestIssue27CppHeaders:
+    @pytest.mark.parametrize(
+        ("file", "language", "symbols"),
+        [
+            (
+                ACTOR_STATE,
+                "Cpp",
+                [
+                    ("ACTOR_LIFE_STATE", 6, 11),
+                    ("ATTACK_STATE_ENUM", 13, 17),
+                    ("ActorState", 19, 22),
+                ],
+            ),
+            # No C++ syntax of its own, but a `.cpp` beside it says what it is.
+            (
+                CPP_HEADER / "by_sibling" / "widget.h",
+                "Cpp",
+                [("WidgetKind", 3, 7)],
+            ),
+            # C++ words only in comments and strings: still C.
+            (
+                CPP_HEADER / "plain_c" / "plain.h",
+                "C",
+                [("usage", 7, 7), ("point", 9, 12)],
+            ),
+        ],
+    )
+    def test_header_language_and_spans(
+        self, file: Path, language: str, symbols: list[tuple[str, int, int]], has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(file)
+        assert o.language == language
+        assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == symbols
+
+    def test_enum_members_are_listed(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        enum = next(s for s in _outline(ACTOR_STATE).symbols if s.name == "ACTOR_LIFE_STATE")
+        assert [m.name for m in enum.members] == ["kAlive", "kDying", "kDead"]
+        assert enum.signature == "enum class ACTOR_LIFE_STATE : std::uint32_t"
+
+    def test_explicit_lang_c_is_kept(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        assert _outline(ACTOR_STATE, lang="c").language == "C"
+
+    def test_directory_outline_lists_no_members(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        (o,) = astgrep.outline((str(ACTOR_STATE.parent),))
+        assert o.language == "Cpp"
+        assert [s.name for s in o.symbols] == [
+            "ACTOR_LIFE_STATE",
+            "ATTACK_STATE_ENUM",
+            "ActorState",
+        ]
+        assert all(not s.members for s in o.symbols)
+
+    def test_show_by_name(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{ACTOR_STATE}@ATTACK_STATE_ENUM"], monkeypatch, capsys)
+        assert code == 0
+        assert ":13-17" in out.splitlines()[0]
