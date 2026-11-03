@@ -25,7 +25,8 @@ from codegrep.astgrep import AstGrepUnavailableError, UnsupportedLanguageError
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Diagnostic, SymbolKind
 from codegrep.paths import PathNotFoundError
-from codegrep.search import RipgrepUnavailableError, SearchOptions
+from codegrep.ripgrep import RipgrepUnavailableError
+from codegrep.search import SearchOptions
 from codegrep.show import TargetError, parse_target, resolve
 
 app = typer.Typer(

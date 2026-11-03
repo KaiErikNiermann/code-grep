@@ -12,7 +12,6 @@ from __future__ import annotations
 import functools
 import logging
 import re
-import shutil
 import subprocess
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +20,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final, Literal
 
-from codegrep import astgrep, jsonio
+from codegrep import astgrep, jsonio, ripgrep
 from codegrep.models import ContextLine, Hit, Outline, Symbol
 from codegrep.paths import check_paths
 
@@ -103,10 +102,6 @@ def regex_flavour_hint(pattern: str) -> str | None:
     )
 
 
-class RipgrepUnavailableError(RuntimeError):
-    """Raised when the `rg` binary is not on PATH."""
-
-
 @dataclass(frozen=True, slots=True)
 class SearchOptions:
     """Everything that varies between one `cg find` call and the next."""
@@ -120,15 +115,6 @@ class SearchOptions:
     hidden: bool = False
     before_context: int = 0
     after_context: int = 0
-
-
-def _rg_binary() -> str:
-    found = shutil.which("rg")
-    if found is None:
-        raise RipgrepUnavailableError(
-            "ripgrep (`rg`) is not on PATH. Install it: `pacman -S ripgrep`."
-        )
-    return found
 
 
 def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> list[str]:
@@ -160,7 +146,7 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
     """Matches from ripgrep, before symbol annotation."""
     check_paths(paths)
     proc = subprocess.run(
-        [_rg_binary(), *_build_args(pattern, paths, opts)],
+        [ripgrep.binary(), *_build_args(pattern, paths, opts)],
         capture_output=True,
         text=True,
         timeout=TIMEOUT_S,
