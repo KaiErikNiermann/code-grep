@@ -683,3 +683,45 @@ $ cg find --line-number _EXT_LANG src
 **Severity: low.** It is a loud failure, not a silent one, but it costs a retry every time the habit fires, and the habit is exactly the one `cg find` exists to replace.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
+
+## 27. `.h` is outlined as C, so every C++ `enum class` in a header is named `class` and loses its range
+
+A C++ header is parsed with the C grammar by default. In C++-only syntax the C parser recovers badly: `enum class ACTOR_LIFE_STATE : std::uint32_t { ... }` comes out as an `enum` named `class`, with no line range and none of its enumerators. CommonLibSSE-NG's `include/RE/` (a few thousand `.h` files, all C++) is affected throughout:
+
+```
+$ cd CommonLibSSE-NG/include/RE      # alandtse/CommonLibSSE-NG @ 07dadea
+$ cg outline A/ActorState.h | sed -n 2,3p
+  7:7      enum   class
+  20:7     enum   class
+$ sed -n 7p A/ActorState.h
+	enum class ACTOR_LIFE_STATE : std::uint32_t
+$ cg outline --lang cpp A/ActorState.h | sed -n 2,4p
+  7:13     enum   ACTOR_LIFE_STATE  [7-18]
+    9:3      field  kAlive
+    10:3     field  kDying
+```
+
+Structs and member functions in the same file come out right under the C grammar, so the outline looks plausible, and only the six enums are wrong. Nothing says the file was parsed as C.
+
+**Severity: medium.** The wrong output looks valid: six symbols called `class` with no range, in a header whose whole point is those enums. `--lang cpp` fixes it, but only if the reader already suspects the grammar. A `.h` with `namespace`, `class`, `template` or `enum class` in it (or a sibling `.cpp`) is C++.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
+
+## 28. GDScript (`.gd`) is not supported, and `--lang python` gives a near-empty outline that looks valid
+
+Godot's GDScript has no grammar in `cg`. Outlining a `.gd` file fails, and the nearest-looking override parses it as Python, which recovers on two top-level lines and silently drops every `func`:
+
+```
+$ cd godot-game      # a Godot 4.7 project, main.gd is ~600 lines
+$ cg outline main.gd; echo "exit $?"
+error: cannot outline main.gd: ast-grep does not recognise its language. Pass --lang to name it.
+exit 1
+$ cg outline --lang python main.gd
+main.gd Python
+  22:7     const  WALL_ORDER
+  24:5     var    reader
+```
+
+**Severity: low.** The refusal is honest. The `--lang python` output is not: it looks like a complete outline of a file with two symbols. A tree-sitter grammar exists (`tree-sitter-gdscript`, PrestonKnopp/tree-sitter-gdscript), so `.gd` could be mapped properly.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-28.
