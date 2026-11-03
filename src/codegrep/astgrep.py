@@ -20,7 +20,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final
 
-from codegrep import jsonio, redscript
+from codegrep import gdscript, jsonio, redscript, ripgrep
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
@@ -98,12 +98,14 @@ _EXT_LANG: Final[dict[str, str]] = {
     ".yaml": "yaml",
     ".yml": "yaml",
     ".json": "json",
+    # Outlined by `gdscript`, not ast-grep, so it is not in sgconfig.yml.
+    ".gd": "gdscript",
 }
 
 
 # Languages ast-grep cannot parse at all, checked before shelling out so the
 # error names the limitation instead of surfacing a raw clap parse failure.
-UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml"})
+UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml", gdscript.LANG})
 
 # Languages ast-grep parses but has no `outline` extraction rules for: patterns
 # and search work, structure does not. Reported so a caller can explain an
@@ -320,6 +322,14 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     it is passed through rather than overridden.
     """
     check_paths(paths)
+    gd_outlines = _gdscript_outlines(paths, lang)
+    paths = tuple(p for p in paths if not (Path(p).is_file() and gdscript.is_gdscript(p, lang)))
+    if not paths or lang == gdscript.LANG:
+        return gd_outlines
+    return (*_astgrep_outlines(paths, lang), *gd_outlines)
+
+
+def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]:
     _check_language(lang)
     args = list(_OUTLINE_ARGS)
     if lang:
@@ -338,7 +348,25 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
         for p in paths
         if Path(p).is_file() and os.path.normpath(p) not in parsed
     )
-    return tuple(outlines)
+    return outlines
+
+
+def _gdscript_outlines(paths: tuple[str, ...], lang: str | None) -> tuple[Outline, ...]:
+    """Outlines of the GDScript among `paths`, which ast-grep cannot parse.
+
+    A file is GDScript by its `.gd` name or `--lang gdscript`; a directory is
+    walked for `.gd` files the way ripgrep walks it, and outlined without members,
+    as ast-grep outlines a directory.
+    """
+    if lang not in (None, gdscript.LANG):
+        return ()
+    files = [p for p in paths if Path(p).is_file() and gdscript.is_gdscript(p, lang)]
+    dirs = tuple(p for p in paths if Path(p).is_dir())
+    globs = tuple(f"*{ext}" for ext in sorted(gdscript.EXTENSIONS))
+    return (
+        *(gdscript.outline(p) for p in files),
+        *(gdscript.outline(p, members=False) for p in ripgrep.files(dirs, globs)),
+    )
 
 
 def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lang: bool) -> Outline:

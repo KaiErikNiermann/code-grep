@@ -1005,3 +1005,95 @@ class TestIssue27CppHeaders:
         code, out, _ = _cg(["show", f"{ACTOR_STATE}@ATTACK_STATE_ENUM"], monkeypatch, capsys)
         assert code == 0
         assert ":13-17" in out.splitlines()[0]
+
+
+# --- 28. GDScript (`.gd`) is outlined with tree-sitter-gdscript --------------------------
+
+GD_PLAYER = FIXTURES / "gdscript" / "player.gd"
+
+
+class TestIssue28GdScript:
+    def test_file_outlines_every_declaration(self) -> None:
+        o = _outline(GD_PLAYER)
+        assert o.language == "GDScript"
+        assert [(s.name, s.raw_kind) for s in o.symbols] == [
+            ("Player", "class"),
+            ("health_changed", "signal"),
+            ("died", "signal"),
+            ("State", "enum"),
+            ("UNNAMED_A", "constant"),  # an anonymous enum's names are the script's
+            ("UNNAMED_B", "constant"),
+            ("SPEED", "constant"),
+            ("WALLS", "constant"),
+            ("max_health", "variable"),
+            ("mesh", "variable"),
+            ("instances", "variable"),
+            ("health", "variable"),
+            ("_init", "function"),
+            ("_ready", "function"),
+            ("clamp_speed", "function"),
+            ("take_damage", "function"),
+            ("Inventory", "class"),
+        ]
+
+    def test_members_and_spans(self) -> None:
+        by_name = {s.name: s for s in _outline(GD_PLAYER).symbols}
+        assert [m.name for m in by_name["State"].members] == ["IDLE", "RUNNING", "JUMPING"]
+        inventory = by_name["Inventory"]
+        assert (inventory.span.start, inventory.span.end) == (46, 61)
+        assert [(m.name, m.raw_kind) for m in inventory.members] == [
+            ("changed", "signal"),
+            ("MAX_SLOTS", "constant"),
+            ("items", "field"),
+            ("add", "method"),
+            ("Slot", "class"),
+        ]
+        assert [m.name for m in inventory.members[-1].members] == ["count"]
+        # The setter and getter belong to the variable, and a lambda to its function.
+        assert (by_name["health"].span.start, by_name["health"].span.end) == (18, 24)
+        assert not by_name["_ready"].members
+
+    def test_positions_point_at_names(self) -> None:
+        lines = GD_PLAYER.read_text().splitlines()
+        for sym in (s for top in _outline(GD_PLAYER).symbols for s in top.walk()):
+            text = lines[sym.position.line - 1]
+            assert text[sym.position.character - 1 :].startswith(sym.name), sym
+
+    def test_directory_outline_lists_no_members(self) -> None:
+        (o,) = astgrep.outline((str(GD_PLAYER.parent),))
+        assert o.language == "GDScript"
+        assert all(not s.members for s in o.symbols)
+        assert "Inventory" in [s.name for s in o.symbols]
+
+    def test_lang_names_an_unmapped_file(self, tmp_path: Path) -> None:
+        f = tmp_path / "player.gdscript.txt"
+        f.write_text(GD_PLAYER.read_text())
+        assert _outline(f, lang="gdscript").language == "GDScript"
+
+    def test_show_by_name(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, out, _ = _cg(["show", f"{GD_PLAYER}@take_damage"], monkeypatch, capsys)
+        assert code == 0
+        assert ":40-43" in out.splitlines()[0]
+
+    def test_find_names_the_enclosing_function(
+        self,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "ripgrep")
+        code, out, _ = _cg(["find", "-w", "MAX_SLOTS", str(GD_PLAYER)], monkeypatch, capsys)
+        assert code == 0
+        assert "fn add" in out
+
+    def test_find_lang_gdscript_globs_gd_files(self) -> None:
+        assert search._LANG_GLOBS["gdscript"] == ("*.gd",)  # pyright: ignore[reportPrivateUsage]
+
+    def test_ast_refuses_with_a_reason(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, _, err = _cg(["ast", "f($$$)", str(GD_PLAYER)], monkeypatch, capsys)
+        assert code == 2
+        assert "no gdscript grammar" in err

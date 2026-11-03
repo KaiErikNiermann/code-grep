@@ -207,6 +207,9 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
   Do not fall back to grep silently; install the binary.
 - **OCaml** — ast-grep has no OCaml grammar. `cg outline`/`cg ast` refuse with a
   message saying so; use `cg find --lang ocaml`, which is ripgrep and works fine.
+- **GDScript (`.gd`)** — outlined by tree-sitter-gdscript, not ast-grep, so
+  `cg outline`, `cg show` and `cg find` work, but `cg ast` refuses it. Do not
+  pass `--lang python` for a `.gd` file: it parses two lines and drops the rest.
 - **Haskell, `.tree`, and other grammars without outline rules** — `cg find`
   still works, hits just come back with `-` for the enclosing symbol, and
   `cg outline` returns nothing. That is a tooling limit, not an empty file.
