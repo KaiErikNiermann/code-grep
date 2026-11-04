@@ -139,6 +139,9 @@ _RULE_TEMPLATES: Final = (
         "JS",
         (("ts", "TypeScript"), ("tsx", "Tsx"), ("js", "JavaScript")),
     ),
+    _RuleTemplate(
+        Path(__file__).with_name("outline_rules_c.yml"), "C", (("c", "C"), ("cpp", "Cpp"))
+    ),
 )
 
 
@@ -661,7 +664,7 @@ _FORWARD_DECLARATION_END: Final = re.compile(rb"\s*;")
 
 
 # Items of the `cg-c-typedef` rules, which say `struct` for want of a `type`.
-_TYPEDEF_KINDS: Final = frozenset({"type_definition", "type_identifier"})
+_TYPEDEF_KINDS: Final = frozenset({"type_definition", "type_identifier", "alias_declaration"})
 
 
 def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[JsonValue]:
@@ -705,6 +708,8 @@ def _cpp_members(item: JsonObject, source: bytes) -> JsonObject:
 
 def _cpp_member(member: JsonObject, source: bytes) -> JsonObject:
     kind, name = jsonio.get_str(member, "symbolType"), jsonio.get_str(member, "name")
+    if jsonio.get_str(member, "astKind") in _TYPEDEF_KINDS:
+        return {**member, "symbolType": "type"}
     # The last identifier: `(_Scanner::* _M_eat)` is a pointer to a member of `_Scanner`.
     if kind == "method" and name.startswith("(") and (idents := _IDENTIFIER.findall(name)):
         return {**member, "symbolType": "field", "name": idents[-1]}

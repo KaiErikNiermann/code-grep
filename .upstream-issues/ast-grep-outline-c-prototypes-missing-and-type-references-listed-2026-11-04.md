@@ -56,3 +56,20 @@ ast-grep outline t.h
 Local patch: `cg-c-typedef` (with `cg-c-typedef-field`, `cg-c-typedef-enumerator` and `cg-c-typedef-nested-type` members), `cg-c-typedef-name`, `cg-c-function-pointer-variable`, and a third `cg-c-prototype` alternative in `src/codegrep/outline_rules.yml`; `_specifiers_in_variables` in `src/codegrep/astgrep.py` re-outlines each struct with a body declared in a top-level declaration on its own. ast-grep's `symbolType` has no `type`, so the typedef rules say `struct` and `_c_item` re-kinds them.
 
 Suggested fix upstream: a `c-typedef` rule over `type_definition` named by the declarator's `type_identifier` (through `pointer_declarator`, `array_declarator` and a function pointer's `parenthesized_declarator`, with `stopBy: {kind: parameter_list}`), a `type` (or `typeParameter`) symbol type for it, and in `c-global-variable` a `not` that excludes only a `function_declarator` named by an identifier, not one named by a `parenthesized_declarator`.
+
+## Update 2026-11-04: C++ typedefs and alias declarations
+
+`cpp.yml` has no rule for `type_definition` or `alias_declaration` either, as an item or as a class member. On 0.51.1:
+
+```sh
+printf 'typedef int myint;\ntypedef struct pt { int x; } pt_t;\nusing V = std::vector<int>;\ntemplate <class T> using Vec = std::vector<T>;\nnamespace ns { using W = int; }\nstruct C { using value_type = int; typedef int size_type; };\n' > alias.hpp
+ast-grep outline alias.hpp
+# alias.hpp
+# 2: struct pt { int x; }
+#      field: x
+# 6: struct C { using value_type = int; typedef int size_type; }
+```
+
+In libstdc++'s 189 `bits/` headers this leaves out 600 aliases and typedefs, most of them containers' and iterators' member types.
+
+Local patch: the typedef rules are now written once in `src/codegrep/outline_rules_c.yml` and expanded for C and C++; `cg-cpp-using-alias` and `cg-cpp-member-alias` in `src/codegrep/outline_rules.yml`; `_cpp_member` re-kinds member aliases as types.

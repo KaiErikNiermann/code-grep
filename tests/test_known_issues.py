@@ -1239,8 +1239,11 @@ class TestIssue29CPrototypes:
         _need(has_ast_grep, "ast-grep")
         o = _outline(C_PROTOTYPES / "protos.hpp")
         assert o.language == "Cpp"
+        # The typedef is listed since 38.
         assert [(s.kind.value, s.name, s.name_line, s.name_column) for s in o.symbols] == [
-            *PROTOTYPES_COMMON,
+            *PROTOTYPES_COMMON[:2],
+            ("type", "point_t", 3, 22),
+            *PROTOTYPES_COMMON[2:],
             ("function", "done", 10, 6),
             ("function", "uses", 11, 6),
             ("function", "inner", 12, 6),
@@ -1590,4 +1593,36 @@ class TestIssue37CppMembers:
             ("method", "operator new", 7),
             ("method", "names", 8),
             ("field", "eat", 9),
+        ]
+
+
+# --- 38. C++ typedefs and `using` aliases not outlined ----------------------------
+class TestIssue38CppAliases:
+    def test_aliases(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "a.hpp"
+        f.write_text(
+            "typedef int myint;\n"
+            "typedef struct pt { int x; } pt_t;\n"
+            "using V = std::vector<int>;\n"
+            "template <class T> using Vec = std::vector<T>;\n"
+            "namespace ns { using W = int; }\n"
+            "struct C { using value_type = int; typedef int size_type; };\n"
+            "using namespace std;\n"
+            "using std::string;\n"
+        )
+        o = _outline(f)
+        assert _rows(o) == [
+            ("type", "myint", 1, 13),
+            ("class", "pt", 2, 16),
+            ("type", "pt_t", 2, 30),
+            ("type", "V", 3, 7),
+            ("type", "Vec", 4, 26),
+            ("type", "W", 5, 22),
+            ("class", "C", 6, 8),
+        ]
+        c = o.symbols[-1]
+        assert [(m.kind.value, m.name) for m in c.members] == [
+            ("type", "value_type"),
+            ("type", "size_type"),
         ]
