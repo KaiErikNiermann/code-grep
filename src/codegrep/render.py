@@ -146,8 +146,10 @@ def _render_symbols(symbols: tuple[Symbol, ...], console: Console, *, depth: int
         pad = "  " * depth
         loc = f"{s.name_line}:{s.name_column}"
         line = Text(pad)
-        line.append(f"{loc:<9}", style="green")
-        line.append(f"{_kind(s):<7}", style="magenta")
+        # The trailing space is outside the padding, so a long location or kind
+        # (`12345:123`, a Svelte `snippet`) still stands apart from what follows.
+        line.append(f"{loc:<8} ", style="green")
+        line.append(f"{_kind(s):<6} ", style="magenta")
         line.append(s.name, style="bold")
         if s.span.length > 1:
             line.append(f"  [{s.span}]", style="dim")
