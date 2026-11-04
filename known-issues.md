@@ -794,7 +794,9 @@ The `panicked at <file>:<line>:<col>:` line has the same location shape as a rus
 
 Why it matters: Rust test failures are the most common thing piped into it after build errors, and the panic location is the one line a reader needs.
 
-## 32. A C++ name that spans lines, or follows an unexpanded macro, is outlined with the newline and the type in it
+## ~~32. A C++ name that spans lines, or follows an unexpanded macro, is outlined with the newline and the type in it~~
+
+**Fixed** in `23f27cf`. `src/codegrep/cdecl.py` cleans every C and C++ item and member name: comments and preprocessor lines inside it are dropped, a line break after `::` is joined, and the last token outside `<>`, `()` and `[]` is kept, so a macro-shifted return type falls away; an operator keeps all its words and its class (`A::operator new`). A rejoined qualified name is positioned at its last part. The repro now lists `basic_string<T>::swap` (5:3) and `minmax` (9:3), and `cg show names.hpp@swap` returns the out-of-line definition: `_out_of_line` in `src/codegrep/show.py` now compares names without template arguments, which also fixes a class template member defined out of line on one line. Across libstdc++'s `bits/` and CPython's headers, 0 of 19,330 names hold a newline or whitespace outside brackets other than in an operator name.
 
 Seen 2026-11-04 while checking 29 on libstdc++'s `bits/` headers, cg 0.1.0:
 
@@ -818,7 +820,9 @@ The names are `'basic_string<T>::\n  swap'` and `'pair<int, int>\n  minmax'`. Th
 
 Why it matters: the name is the lookup key for `cg show` and the text an LSP call is aimed at, and here it is neither.
 
-## 33. C typedefs, function-pointer variables, and a struct defined in a variable's declaration are not outlined
+## ~~33. C typedefs, function-pointer variables, and a struct defined in a variable's declaration are not outlined~~
+
+**Fixed** in `34c5a3a`. `cg-c-typedef` in `src/codegrep/outline_rules.yml` lists a typedef as a `type` named by its declarator (also through `*`, `[N]` and a function pointer's parentheses), with an anonymous body's fields and enumerators, and any named struct defined in it, as members. A typedef of a named struct with a body keeps the struct's own item and adds the typedef name beside it (`cg-c-typedef-name`). `cg-c-function-pointer-variable` lists `handler`, with or without an initializer, and `cg-c-prototype` now also lists a function returning a function pointer. `_specifiers_in_variables` in `src/codegrep/astgrep.py` re-outlines a struct defined in a variable's declaration, so `struct node` is listed before `head`. The repro now lists `point_t`, `anon_t`, `cmp_fn`, `node` and `handler`. CPython 3.14's headers gain 584 typedefs. C++ typedefs and `using` aliases are not covered.
 
 Seen 2026-11-04 while fixing 29, cg 0.1.0:
 
@@ -839,7 +843,9 @@ None of the three typedef names (`point_t`, `anon_t`, `cmp_fn`) is listed, `stru
 
 Why it matters: the outline looks complete, and `cg show types.h@anon_t` finds nothing to show.
 
-## 34. A TypeScript type alias is outlined as a `struct`, and a typed `let` as a `const`
+## ~~34. A TypeScript type alias is outlined as a `struct`, and a typed `let` as a `const`~~
+
+**Fixed** in `6baf04b`. `_js_kind` in `src/codegrep/astgrep.py` kinds a type alias `type`, so `--kind type` finds it, and kinds every constant or variable by its declaration's own keyword: the one at the item's start, the one right before a first declarator, or, for a later declarator, the keyword of the declaration range from an `ast-grep scan`, so a `let` inside a string literal earlier in the statement does not mislead it. The repro now lists `type Rating` and `var typed`. On 314 local Svelte components, 21 type aliases changed from `class` to `type` and typed `let`s from `const` to `var`; nothing else changed.
 
 Seen 2026-11-04 while fixing 30, cg 0.1.0:
 
@@ -875,3 +881,42 @@ The exit code is the same for a clean log and for one with errors, so a script c
 **Severity:** medium. Whether to exit non-zero on errors is a design choice (grep exits 0 on a match), but it is not documented, and 31's record assumed callers trust it.
 
 Why it matters: `cg errors` replaces a `grep '^error'` filter, and `grep -q '^error'` gives scripts exactly this signal.
+
+## 36. TypeScript and JavaScript `var` declarations are not outlined
+
+Seen 2026-11-04 while fixing 34, cg 0.1.0:
+
+```
+$ printf 'var v = 1;\nvar w: number = 2;\n' > var.ts
+$ cg outline var.ts; echo "exit=$?"
+no symbols found
+exit=0
+```
+
+The same for `var v = 1;` in a `.js` file. Raw `ast-grep outline` 0.51.1 prints `nothing found`: its TypeScript and JavaScript rules match `lexical_declaration` (`let`, `const`) and never `variable_declaration` (`var`). A destructuring `var { a } = o;` is listed, by `cg-*-destructured`.
+
+**Severity:** medium. `var` is rare in new TypeScript but common in older JavaScript, bundled or generated code, and Svelte 3/4 compiler output.
+
+Why it matters: "no symbols found" reads as an empty file.
+
+## 37. A C++ method declared in a class that returns a pointer or reference is listed as a field
+
+Seen 2026-11-04 while fixing 32, cg 0.1.0:
+
+```
+$ printf 'struct A {\n  void *f();\n  int &g();\n  int h();\n};\n' > members.hpp
+$ cg outline members.hpp; echo "exit=$?"
+members.hpp Cpp
+  1:8      struct A  [1-5]
+    2:9      field  f
+    3:8      field  g
+    4:7      fn     h
+4 symbol(s)
+exit=0
+```
+
+Raw `ast-grep outline` 0.51.1 gives `method: h` and `field: f, g`. Its `cpp-member-method` rule requires the declaration's declarator to be a `function_declarator`; a pointer or reference return type wraps it, and `cpp-member-field` then claims the declaration as a field. This is the in-class form of the pointer-returning gap in `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`. `void* operator new(size_t)` declared in a class is missing for the same reason.
+
+**Severity:** medium. `cg outline --kind method` leaves these methods out, and every C++ class with pointer-returning accessors is affected.
+
+Why it matters: the member is listed, so nothing looks missing, but under the wrong kind.
