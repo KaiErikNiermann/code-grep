@@ -561,9 +561,7 @@ def _expand_modules(items: list[JsonValue], source: bytes) -> list[JsonValue]:
     bodies = _module_bodies(objs, source)
     if not bodies or (text := _only(source, bodies.values())) is None:
         return items
-    records = _outline_records(_run([*_OUTLINE_ARGS, "--stdin", "--lang", "rust"], stdin=text))
-    inner = jsonio.get_array(jsonio.obj(records[0]), "items") if records else []
-    inner = _expand_modules(inner, source)
+    inner = _expand_modules(_stdin_items(text, "rust"), source)
     starts = [_byte_range(jsonio.obj(i))[0] for i in inner]
 
     def inside(body: tuple[int, int]) -> list[JsonValue]:
@@ -644,6 +642,12 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
             )
         )
     return tuple(symbols)
+
+
+def _stdin_items(text: str, lang: str) -> list[JsonValue]:
+    """The outline items of `text` read from stdin as `lang`."""
+    records = _outline_records(_run([*_OUTLINE_ARGS, "--stdin", "--lang", lang], stdin=text))
+    return jsonio.get_array(jsonio.obj(records[0]), "items") if records else []
 
 
 def _outline_records(out: str) -> list[JsonValue]:
