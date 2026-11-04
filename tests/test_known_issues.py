@@ -1770,3 +1770,60 @@ class TestIssue43CppVariables:
             ("class", "S"),
             ("variable", "S::count"),
         ]
+
+
+# --- 44. Region and namespace macros break whole C++ classes -----------------------
+class TestIssue44RegionMacros:
+    def test_class_after_a_region_macro_is_a_class(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "n.hpp"
+        f.write_text(
+            "namespace std _GLIBCXX_VISIBILITY(default)\n"
+            "{\n"
+            "_GLIBCXX_BEGIN_NAMESPACE_VERSION\n"
+            "  template <typename _Val>\n"
+            "    class _Node_handle_common\n"
+            "    {\n"
+            "    public:\n"
+            "      using allocator_type = int;\n"
+            "      bool empty() const noexcept { return true; }\n"
+            "    };\n"
+            "_GLIBCXX_END_NAMESPACE_VERSION\n"
+            "}\n"
+        )
+        (cls,) = _outline(f).symbols
+        assert (cls.kind.value, cls.name) == ("class", "_Node_handle_common")
+        assert [m.name for m in cls.members] == ["allocator_type", "empty"]
+
+    def test_an_enumerator_named_like_a_region_macro_is_kept(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "e.h"
+        f.write_text("enum E {\n  A,\n  FOO_END\n};\n__BEGIN_DECLS\nint f(void);\n__END_DECLS\n")
+        o = _outline(f)
+        assert [s.name for s in o.symbols] == ["E", "f"]
+        assert [m.name for m in o.symbols[0].members] == ["A", "FOO_END"]
+
+    def test_class_with_a_long_head_keeps_its_body(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "m.hpp"
+        f.write_text(
+            "class map\n"
+            "    : public base<int,\n"
+            "                  long>\n"
+            "{\n"
+            "public:\n"
+            "  int x;\n"
+            "};\n"
+            "class tagged { int y; } TAG;\n"
+        )
+        cls, tagged, var = _outline(f).symbols
+        assert (cls.name, cls.span.start, cls.span.end) == ("map", 1, 7)
+        assert [m.name for m in cls.members] == ["x"]
+        # `class tagged {...} TAG;` declares a variable too, which must not hide the class.
+        assert (tagged.name, var.kind.value, var.name) == ("tagged", "variable", "TAG")

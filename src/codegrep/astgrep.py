@@ -196,6 +196,25 @@ _STATEMENT_MACROS: Final[dict[str, str]] = {
     "Py_UNBLOCK_THREADS": ";",
 }
 _STATEMENT_MACRO_RE: Final = re.compile(r"\b(?:" + "|".join(_STATEMENT_MACROS) + r")\b")
+# A macro alone on its line that opens or closes a region (`_GLIBCXX_BEGIN_NAMESPACE_VERSION`,
+# `G_BEGIN_DECLS`, `__END_DECLS`) expands to a brace or to nothing, but tree-sitter
+# reads it as the type of the declaration after it: libstdc++'s `_Node_handle_common`
+# class became one declaration. It is replaced with `;`, an empty declaration,
+# which listed more of libstdc++ than blanks did. Only names with a `BEGIN` or `END` word are
+# blanked, with a word before or after it, and never one after a line ending in
+# `,`, which is an enum's last enumerator written without a trailing comma.
+_REGION_MACRO_LINE: Final = re.compile(
+    r"^[ \t]*(?:[A-Z_][A-Z0-9_]*_(?:BEGIN|END)(?:_[A-Z0-9_]+)?|(?:BEGIN|END)_[A-Z0-9_]+)[ \t]*$",
+    re.MULTILINE,
+)
+_AFTER_COMMA: Final = re.compile(r",[ \t]*(?://[^\n]*)?\n\s*\Z")
+# A visibility or ABI macro between a namespace's name and its brace
+# (`namespace std _GLIBCXX_VISIBILITY(default) {`, in every libstdc++ header)
+# is not C++ tree-sitter can read, and left `cow_string.h` an `ERROR` from its
+# first line to its last. The call is blanked to its width.
+_NAMESPACE_MACRO: Final = re.compile(
+    r"\bnamespace\s+[\w:]+\s+([A-Z_][A-Z0-9_]*\s*\([^()\n]*\))(?=\s*\{)"
+)
 # tree-sitter-c's `linkage_specification` takes a function definition, a
 # declaration or a `{}` list, not a typedef, so `extern "C" typedef T (*f)(int);`
 # reads `typedef` as a type name and `T(...)` as a function. The linkage is
@@ -482,7 +501,9 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
     items = jsonio.get_array(entry, "items")
     redscript_file = _is_redscript(path, language)
     if rewritten := _rewritten_source(path, language, explicit_lang=explicit_lang):
-        language, items = _reparse(rewritten, items_mode, language, redscript_file=redscript_file)
+        language, items = _best_parse(
+            rewritten, (language, items), items_mode, redscript_file=redscript_file
+        )
     if language == "Rust" and not items_mode:
         items = _with_module_bodies(path, items)
     if (js_lang := _JS_FAMILY.get(language)) and (source := _source(path)) is not None:
@@ -603,6 +624,53 @@ def _bare_let(item: JsonObject, source: bytes) -> tuple[int, int] | None:
     return lo, at + len(name)
 
 
+class _Rewrite(NamedTuple):
+    """Source to re-parse a file from: its `--lang`, its text, and the same rewrite
+    without region macros replaced, when that differs."""
+
+    lang: str
+    text: str
+    without_regions: str | None = None
+
+
+def _best_parse(
+    rewrite: _Rewrite,
+    raw: tuple[str, list[JsonValue]],
+    items_mode: list[str],
+    *,
+    redscript_file: bool,
+) -> tuple[str, list[JsonValue]]:
+    """`(language, items)` of the rewrite, or of the parse beside it that lists more.
+
+    A rewrite that fixes one misparse can tip tree-sitter's recovery of a file
+    whose `#if`/`#else` branches already fight into a worse one (an `ERROR` over
+    the whole file), and error recovery loses whole subtrees, so among parses in
+    the rewrite's language (the file as it was, the rewrite without its region
+    macros replaced) the one that lists the most is kept, the rewrite on a tie.
+    """
+    parse = functools.partial(_reparse, items_mode=items_mode, redscript_file=redscript_file)
+    language, items = parse((rewrite.lang, rewrite.text), language=raw[0])
+    others = [raw]
+    if rewrite.without_regions is not None:
+        others.append(parse((rewrite.lang, rewrite.without_regions), language=raw[0]))
+    best = max(
+        (o for o in others if o[0] == language), key=lambda o: _item_count(o[1]), default=None
+    )
+    if best is not None and _item_count(best[1]) > _item_count(items):
+        return best
+    return language, items
+
+
+def _item_count(items: list[JsonValue]) -> int:
+    """Items and members, variables left out: a misparse makes junk variables of
+    the declarations it swallows, which would make the worse parse count as more."""
+    return sum(
+        (jsonio.get_str(o, "symbolType") != "variable")
+        + _item_count(jsonio.get_array(o, "members"))
+        for o in map(jsonio.obj, items)
+    )
+
+
 def _reparse(
     rewritten: tuple[str, str], items_mode: list[str], language: str, *, redscript_file: bool
 ) -> tuple[str, list[JsonValue]]:
@@ -621,22 +689,32 @@ def _is_redscript(path: str, language: str) -> bool:
     return language == "Swift" and Path(path).suffix.lower() in redscript.EXTENSIONS
 
 
-def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> tuple[str, str] | None:
+def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> _Rewrite | None:
     """`(--lang, source)` to re-parse `path` from, when its own text misleads the grammar.
 
     A `--lang` the caller named is kept: only an inferred C is promoted to C++.
     """
     if c_lang := _C_FAMILY.get(language):
-        if (source := _source(path)) is None:
-            return None
-        as_cpp = c_lang == "c" and not explicit_lang and _is_cpp_header(path, source)
-        expanded = _without_statement_macros(source)
-        if not as_cpp and expanded == source:
-            return None
-        return ("cpp" if as_cpp else c_lang), expanded
+        source = _source(path)
+        return (
+            None
+            if source is None
+            else _c_rewrite(path, source, c_lang, explicit_lang=explicit_lang)
+        )
     if _is_redscript(path, language) and (source := _source(path)) is not None:
-        return "swift", redscript.as_swift(source)
+        return _Rewrite("swift", redscript.as_swift(source))
     return None
+
+
+def _c_rewrite(path: str, source: str, c_lang: str, *, explicit_lang: bool) -> _Rewrite | None:
+    as_cpp = c_lang == "c" and not explicit_lang and _is_cpp_header(path, source)
+    expanded = _without_statement_macros(source)
+    if not as_cpp and expanded == source:
+        return None
+    plain = _without_statement_macros(source, regions=False)
+    # The file as ast-grep read it is the same parse, when no language changes.
+    redundant = plain == expanded or (plain == source and not as_cpp)
+    return _Rewrite("cpp" if as_cpp else c_lang, expanded, None if redundant else plain)
 
 
 def _is_cpp_header(path: str, source: str) -> bool:
@@ -734,8 +812,11 @@ def _cpp_member(member: JsonObject, source: bytes) -> JsonObject:
 def _c_item(item: JsonObject, source: bytes) -> JsonObject | None:
     """`item` corrected, or None for a struct, union or enum that is only a type reference."""
     kind, signature = jsonio.get_str(item, "astKind"), jsonio.get_str(item, "signature")
-    if kind in _SPECIFIERS and "{" not in signature:
-        return item if _FORWARD_DECLARATION_END.match(source, _byte_range(item)[1]) else None
+    # The signature of a class with a long head is its first line only, so whether
+    # it has a body is read from its source range.
+    lo, hi = _byte_range(item)
+    if kind in _SPECIFIERS and b"{" not in source[lo:hi]:
+        return item if _FORWARD_DECLARATION_END.match(source, hi) else None
     if kind in _TYPEDEF_KINDS:
         return {**item, "symbolType": "type"}
     if kind == "declaration" and jsonio.get_str(item, "symbolType") == "variable":
@@ -816,7 +897,11 @@ def _clean_names(item: JsonObject) -> JsonObject:
 
 def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
     items = _c_family_items(path, language, items)
-    symbols = tuple(_parse_symbol(jsonio.obj(i), path) for i in items)
+    # A rule's `$NAME` can bind a node tree-sitter inserted as missing while
+    # recovering from a parse error, which has no text.
+    symbols = tuple(
+        _parse_symbol(i, path) for i in map(jsonio.obj, items) if jsonio.get_str(i, "name").strip()
+    )
     return Outline(
         file=path, language=language, symbols=symbols or _fallback_symbols(path, language)
     )
@@ -1009,10 +1094,24 @@ def _outline_records(out: str) -> list[JsonValue]:
         raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
 
 
-def _without_statement_macros(source: str) -> str:
-    """`source` with `_STATEMENT_MACROS` expanded and `extern "C"` blanked before a
-    typedef, each padded to its own width."""
+def _without_statement_macros(source: str, *, regions: bool = True) -> str:
+    """`source` with `_STATEMENT_MACROS` expanded, a namespace's visibility macro
+    blanked, region macro lines as `;`, and `extern "C"` blanked before a typedef,
+    each padded to its own width."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
+    expanded = _NAMESPACE_MACRO.sub(
+        lambda m: m[0][: m.start(1) - m.start()] + " " * len(m[1]), expanded
+    )
+    if not regions:
+        return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: " " * len(m[0]), expanded)
+    expanded = _REGION_MACRO_LINE.sub(
+        lambda m: (
+            m[0]
+            if _AFTER_COMMA.search(expanded, max(0, m.start() - 200), m.start())
+            else ";".ljust(len(m[0]))
+        ),
+        expanded,
+    )
     return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: " " * len(m[0]), expanded)
 
 
