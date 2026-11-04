@@ -20,6 +20,7 @@ from codegrep.models import Outline, Span, Symbol
 # FILE:LINE, FILE@SYMBOL, or bare FILE. The line form matches `grep -n` output
 # and rg's `file:line:col`, so a hit can be pasted straight back in.
 _TARGET_RE: Final = re.compile(r"^(?P<file>.+?)(?::(?P<line>\d+)(?::\d+)?|@(?P<sym>[\w.:*]+))?$")
+_LINE_TARGET_RE: Final = re.compile(r"^.+:\d+(?::\d+)?$")
 
 # A whole-file fallback beyond this many lines is refused rather than dumped;
 # the outline is offered instead. Prevents the "read the file to find the thing"
@@ -54,7 +55,19 @@ class Excerpt:
 
 
 def parse_target(raw: str) -> Target:
-    m = _TARGET_RE.match(raw.strip())
+    """`FILE`, `FILE:LINE[:COL]` or `FILE@SYMBOL`.
+
+    A symbol can be any name an outline lists (`X::~X`, `operator<<`,
+    `Wrap<T>`, `$`), and a path can hold `@` itself (`node_modules/@scope/x.ts`),
+    so each `@` is tried from the right and the first whose left side is a file
+    that exists wins; with none, only a plain `[\\w.:*]` symbol is accepted.
+    """
+    raw = raw.strip()
+    if _LINE_TARGET_RE.match(raw) is None:
+        for at in (i for i in range(len(raw) - 1, 0, -1) if raw[i] == "@"):
+            if raw[at + 1 :] and Path(raw[:at]).is_file():
+                return Target(file=raw[:at], symbol=raw[at + 1 :])
+    m = _TARGET_RE.match(raw)
     if not m:
         raise TargetError(
             f"could not parse target {raw!r} (expected FILE, FILE:LINE or FILE@SYMBOL)"

@@ -21,6 +21,7 @@ from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Hit, Outline
 from codegrep.search import SearchOptions
+from codegrep.show import parse_target
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -1626,3 +1627,53 @@ class TestIssue38CppAliases:
             ("type", "value_type"),
             ("type", "size_type"),
         ]
+
+
+# --- 39. `cg show FILE@name` rejects names with `<`, `~`, `'`, `$`, `@` -----------
+class TestIssue39ShowAnyName:
+    @pytest.mark.parametrize(
+        ("source", "ext", "name", "line"),
+        [
+            ("struct C { ~C(); };\nC::~C() {}\n", "cpp", "C::~C", "C::~C() {}"),
+            (
+                "struct A {};\nint operator<<(A, int) { return 0; }\n",
+                "cpp",
+                "operator<<",
+                "operator<<",
+            ),
+            ("template <class T> struct W {};\nimpl<T> W<T> {}\n", "cpp", "W", "struct W"),
+            (
+                "struct S<'a>(u8);\nimpl<'a> S<'a> { fn f(&self) {} }\n",
+                "rs",
+                "S<'a>",
+                "impl<'a> S<'a>",
+            ),
+            ("function $(x) { return x; }\n", "js", "$", "function $(x)"),
+        ],
+    )
+    def test_symbol_names(
+        self,
+        source: str,
+        ext: str,
+        name: str,
+        line: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        has_ast_grep: bool,
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / f"m.{ext}"
+        f.write_text(source)
+        code, out, err = _cg(["show", f"{f}@{name}"], monkeypatch, capsys)
+        assert code == 0, err
+        assert line in out
+
+    def test_a_path_with_at_still_parses(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "@scope" / "pkg" / "x.ts"
+        f.parent.mkdir(parents=True)
+        f.write_text("export function hello() {}\n")
+        target = parse_target(f"{f}@hello")
+        assert (target.file, target.symbol) == (str(f), "hello")
+        assert parse_target(f"{f}:1").line == 1
