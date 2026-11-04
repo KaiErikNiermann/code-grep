@@ -882,7 +882,9 @@ The exit code is the same for a clean log and for one with errors, so a script c
 
 Why it matters: `cg errors` replaces a `grep '^error'` filter, and `grep -q '^error'` gives scripts exactly this signal.
 
-## 36. TypeScript and JavaScript `var` declarations are not outlined
+## ~~36. TypeScript and JavaScript `var` declarations are not outlined~~
+
+**Fixed** in `17ed1da`. `cg-JS_ID-var` and `cg-JS_ID-var-function` in `src/codegrep/outline_rules_js.yml` list a top-level `var` declarator as a variable, or as a function when its value is an arrow or function expression; one in a function body or a `for` head is not listed. The JavaScript-family rules are now written once and expanded per language into a content-hashed file under `~/.cache/codegrep`. The destructuring rules moved there and now say `isExported` only inside an `export_statement`, so a directory outline (exports only) no longer lists unexported bindings. The repro now lists `v` and `w`.
 
 Seen 2026-11-04 while fixing 34, cg 0.1.0:
 
@@ -899,7 +901,9 @@ The same for `var v = 1;` in a `.js` file. Raw `ast-grep outline` 0.51.1 prints 
 
 Why it matters: "no symbols found" reads as an empty file.
 
-## 37. A C++ method declared in a class that returns a pointer or reference is listed as a field
+## ~~37. A C++ method declared in a class that returns a pointer or reference is listed as a field~~
+
+**Fixed** in `25c557d`. `_cpp_members` in `src/codegrep/astgrep.py` re-kinds a field member whose name is followed by `(` in its declaration as a method, and a method named in parentheses (a function-pointer field, which ast-grep listed as a method named `(*cb)`) as a field named by its last identifier; `cg-cpp-pointer-member-method` lists pointer-returning methods no default rule matches, such as `void *operator new(size_t)`. The repro now lists `f`, `g` and `h` as methods. libstdc++ `bits/`: 69 members field to method, 33 operators added, each checked by its declaration line.
 
 Seen 2026-11-04 while fixing 32, cg 0.1.0:
 
@@ -920,3 +924,88 @@ Raw `ast-grep outline` 0.51.1 gives `method: h` and `field: f, g`. Its `cpp-memb
 **Severity:** medium. `cg outline --kind method` leaves these methods out, and every C++ class with pointer-returning accessors is affected.
 
 Why it matters: the member is listed, so nothing looks missing, but under the wrong kind.
+
+## ~~38. C++ typedefs and `using` aliases are not outlined~~
+
+**Fixed** in `85a8866`. Found 2026-11-04 after 33, which covered C only, cg 0.1.0:
+
+```
+$ printf 'typedef int myint;\nusing V = std::vector<int>;\nstruct C { using value_type = int; typedef int size_type; };\n' > a.hpp
+$ cg outline a.hpp
+a.hpp Cpp
+  3:8      struct C
+```
+
+Neither the typedef, the alias nor the member aliases were listed; ast-grep 0.51.1 has no C++ rule for `type_definition` or `alias_declaration`. The C typedef rules are now written once in `src/codegrep/outline_rules_c.yml` and expanded for C and C++, and `cg-cpp-using-alias` and `cg-cpp-member-alias` list aliases at namespace scope and in classes, all as types. libstdc++ `bits/` gains 600.
+
+**Severity:** medium. Containers and iterators are mostly member type aliases.
+
+## ~~39. `cg show FILE@name` fails for names with `~`, `<`, `'`, `$` or `@`~~
+
+**Fixed** in `1b5c71b`. Found 2026-11-04 by an outline sweep over local source checkouts, cg 0.1.0:
+
+```
+$ cg show Chrome.cpp@Chrome::~Chrome; echo "exit=$?"
+error: no such file: Chrome.cpp@Chrome::~Chrome
+exit=2
+```
+
+The same for `@operator<<`, `@Wrap<T>`, `@PerlConfig<'_>` and `@$` (a JS identifier): the symbol part of a target was `[\w.:*]+`. Each `@` is now tried from the right, the first whose left side is an existing file wins (a path such as `node_modules/@scope/x.ts` still works), and `FILE:LINE` is matched first.
+
+**Severity:** high. `cg show` could not read names its own outline listed.
+
+## ~~40. An empty or non-UTF-8 file "does not recognise its language"~~
+
+**Fixed** in `ae75171`. Found 2026-11-04 by the sweep, cg 0.1.0:
+
+```
+$ : > empty.py; cg outline empty.py; echo "exit=$?"
+error: cannot outline empty.py: ast-grep does not recognise its language. Pass --lang to name it.
+exit=2
+```
+
+ast-grep skips an empty file and a file that is not UTF-8 (CPython's Latin-1 test modules). The fallback now also tries the file's extension and reads a non-UTF-8 file with replacement characters; `empty.py` gives "no symbols found" and exit 0.
+
+**Severity:** low. The message sent the caller after the wrong fix.
+
+## ~~41. A multi-line Rust `impl` name keeps its newlines and comments, and a multi-line C++ specialisation is placed on a continuation line~~
+
+**Fixed** in `a35200f`. Found 2026-11-04 by the sweep, cg 0.1.0: `impl<T> Trait for S<\n    // comment\n    T,\n> {}` was named with the newlines and the comment, and `ExclusiveScanImpl<T, Sum, std::integer_sequence<...>>` (tinyceres) was placed at 77:31, the closing line, since the position fallback split the name at its last `::`, inside the template arguments. Names with a newline are now put on one line (`S<T>`), and the fallback strips template arguments before taking the last part, so the specialisation is at 74:8.
+
+**Severity:** low.
+
+## ~~42. A typedef through a calling-convention macro is named after the macro, and an `extern "C"` typedef is listed as a function~~
+
+**Fixed** in `3393c62`. Found 2026-11-04 by the sweep (Tracy's profiler), cg 0.1.0: `typedef LONG (WINAPI *t_Fn)(int);` was named `WINAPI`, and `extern "C" typedef BOOL (WINAPI *t_X)(void);` was a function named `(WINAPI *t_X)`. The typedef rules skip a `type_identifier` inside an `ERROR` (where tree-sitter puts the unknown macro), and `extern "C"` before `typedef` is blanked before the re-parse, since tree-sitter-c's `linkage_specification` has no typedef body (`.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md`).
+
+**Severity:** low.
+
+## ~~43. C++ variables are not outlined~~
+
+**Fixed** in `78ec511`. Found 2026-11-04 while fixing 42, cg 0.1.0: ast-grep 0.51.1's C++ rules have no variable rule, so `int counter;`, `static T x = ...;`, variable templates and `int S::count = 0;` were never listed. `cg-cpp-global-variable` lists them (the last as `S::count`), and a class defined in a variable's declaration is outlined beside it. libstdc++ `bits/` gains 481 at the top level.
+
+**Severity:** medium.
+
+## ~~44. A region or visibility macro breaks whole C++ classes~~
+
+**Fixed** in `645ee88`. Found 2026-11-04 while checking 43 on libstdc++, cg 0.1.0: `_GLIBCXX_BEGIN_NAMESPACE_VERSION` alone on a line made tree-sitter read it and the whole class after it as one declaration (`node_handle.h` listed `_Node_handle_common`'s members at the top level and no class), and `namespace std _GLIBCXX_VISIBILITY(default)` can leave a file one `ERROR`. Region macros (`*_BEGIN*`/`*_END*` words alone on a line, not after a `,`) become `;` and the namespace macro is blanked; since a rewrite can also tip a fragile `#if`/`#else` file into a worse parse, the parse with the most non-variable items is kept. This also exposed that a class whose head spans lines was dropped as a bare reference (`class map` in `stl_map.h`), now fixed by reading the body from the source range. libstdc++ `bits/`, every level: 12,300 to 15,358 names; CPython's headers 9,266 to 9,356, none lost.
+
+**Severity:** high. Every libstdc++ header uses these macros, as do GLib, Qt and most C libraries with `extern "C"` guards.
+
+## 45. In Eigen's MSA `MathFunctions.h`, a function body full of declaration macros is listed as a function named `(Packet4f)`
+
+Seen 2026-11-04 by the sweep, cg 0.1.0, on Eigen's `Eigen/src/Core/arch/MSA/MathFunctions.h` (vendored in basalt-headers):
+
+```
+$ cg outline .../Eigen/src/Core/arch/MSA/MathFunctions.h
+.../MathFunctions.h Cpp
+  38:3     fn     (Packet4f)  [38-312]
+  315:62   fn     pcos<Packet4f>  [315-317]
+2 symbol(s)
+```
+
+Line 37 is `EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet4f plog<Packet4f>(const Packet4f& _x) {`, and line 38 opens a run of `static EIGEN_DECLARE_CONST_Packet4f(name, value);` macro calls. Between them, tree-sitter's recovery turns 38-312 (`plog`, `pexp` and more) into one function named `(Packet4f)`. No minimal repro was found: the lines 36-45, 36-60 and 36-120 on their own, closed with `}`, each outline to nothing.
+
+**Severity:** low. Seen once in the sweep's sample; it is tree-sitter error recovery around macros it cannot expand.
+
+Why it matters: the functions in that range are missing, and the one listed has a junk name.
