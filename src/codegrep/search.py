@@ -51,6 +51,7 @@ _LANG_GLOBS: Final[dict[str, tuple[str, ...]]] = {
     "php": ("*.php",),
     "csharp": ("*.cs",),
     "gdscript": ("*.gd",),
+    "svelte": ("*.svelte",),
 }
 
 

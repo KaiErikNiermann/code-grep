@@ -21,7 +21,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final
 
-from codegrep import gdscript, jsonio, redscript, ripgrep
+from codegrep import gdscript, jsonio, redscript, ripgrep, svelte
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
@@ -101,12 +101,14 @@ _EXT_LANG: Final[dict[str, str]] = {
     ".json": "json",
     # Outlined by `gdscript`, not ast-grep, so it is not in sgconfig.yml.
     ".gd": "gdscript",
+    # Read by `svelte`: its `<script>` blocks are outlined as TypeScript or JavaScript.
+    ".svelte": "svelte",
 }
 
 
 # Languages ast-grep cannot parse at all, checked before shelling out so the
 # error names the limitation instead of surfacing a raw clap parse failure.
-UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml", gdscript.LANG})
+UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml", gdscript.LANG, svelte.LANG})
 
 # Languages ast-grep parses but has no `outline` extraction rules for: patterns
 # and search work, structure does not. Reported so a caller can explain an
@@ -323,11 +325,16 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     it is passed through rather than overridden.
     """
     check_paths(paths)
-    gd_outlines = _gdscript_outlines(paths, lang)
-    paths = tuple(p for p in paths if not (Path(p).is_file() and gdscript.is_gdscript(p, lang)))
-    if not paths or lang == gdscript.LANG:
-        return gd_outlines
-    return (*_astgrep_outlines(paths, lang), *gd_outlines)
+    own = (*_gdscript_outlines(paths, lang), *_svelte_outlines(paths, lang))
+    paths = tuple(p for p in paths if not (Path(p).is_file() and _read_here(p, lang)))
+    if not paths or lang in (gdscript.LANG, svelte.LANG):
+        return own
+    return (*_astgrep_outlines(paths, lang), *own)
+
+
+def _read_here(path: str, lang: str | None) -> bool:
+    """Whether a file is outlined by a module of cg's own rather than by ast-grep."""
+    return gdscript.is_gdscript(path, lang) or svelte.is_svelte(path, lang)
 
 
 def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]:
@@ -368,6 +375,31 @@ def _gdscript_outlines(paths: tuple[str, ...], lang: str | None) -> tuple[Outlin
         *(gdscript.outline(p) for p in files),
         *(gdscript.outline(p, members=False) for p in ripgrep.files(dirs, globs)),
     )
+
+
+def _svelte_outlines(paths: tuple[str, ...], lang: str | None) -> tuple[Outline, ...]:
+    """Outlines of the Svelte components among `paths`, found as `_gdscript_outlines` finds GDScript."""
+    files = [p for p in paths if Path(p).is_file() and svelte.is_svelte(p, lang)]
+    dirs = tuple(p for p in paths if Path(p).is_dir()) if lang in (None, svelte.LANG) else ()
+    globs = tuple(f"*{ext}" for ext in sorted(svelte.EXTENSIONS))
+    return (
+        *(_svelte_outline(p) for p in files),
+        *(_svelte_outline(p, members=False) for p in ripgrep.files(dirs, globs)),
+    )
+
+
+def _svelte_outline(path: str, *, members: bool = True) -> Outline:
+    """A component's script definitions, outlined by ast-grep, and its snippets."""
+    component = svelte.parse(path)
+    items: list[JsonValue] = []
+    if component.scripts and (text := _only(Path(path).read_bytes(), component.scripts)):
+        items = _stdin_items(text, component.script_lang)
+        items = _with_destructured(items, text.encode(), component.script_lang)
+    script = tuple(_parse_symbol(jsonio.obj(i), path) for i in items)
+    symbols = sorted((*script, *component.snippets), key=lambda s: (s.span.start, s.name_column))
+    if not members:
+        symbols = [replace(s, members=()) for s in symbols]
+    return Outline(file=path, language=svelte.LANGUAGE_NAME, symbols=tuple(symbols))
 
 
 def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lang: bool) -> Outline:

@@ -1251,6 +1251,87 @@ class TestIssue29CPrototypes:
         assert sym.signature == "const char *name_of(struct point p);"
 
 
+# --- 30. `.svelte` not outlined, `--lang typescript` silently half ----------------
+SVELTE = FIXTURES / "svelte"
+CARD = SVELTE / "lib" / "Card.svelte"
+# The module and instance scripts' definitions, the props destructured from
+# `$props()` (typed, so a default rule would otherwise claim them whole), and
+# every snippet, including one passed to a child component and one nested in
+# another. `inner`, destructured inside `toggle`, and the markup's `{@render}`
+# and `<style>` define nothing.
+CARD_EXPECTED = [
+    ("constant", "VARIANTS", 2, 16),
+    ("type", "Props", 6, 13),
+    ("variable", "title", 10, 9),
+    ("variable", "count", 10, 16),
+    ("variable", "rest", 10, 30),
+    ("constant", "primary", 11, 19),
+    ("variable", "open", 12, 7),
+    ("function", "toggle", 14, 12),
+    ("function", "header", 20, 11),
+    ("function", "row", 26, 13),
+]
+
+
+class TestIssue30Svelte:
+    @pytest.mark.parametrize("lang", [None, "svelte", "typescript"])
+    def test_component_outline(self, lang: str | None, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(CARD, lang=lang)
+        assert o.language == "Svelte"
+        assert _rows(o) == CARD_EXPECTED
+        header = next(s for s in o.symbols if s.name == "header")
+        assert (header.raw_kind, header.span.start, header.span.end) == ("snippet", 20, 23)
+        assert [m.name for m in header.members] == ["badge"]
+
+    def test_javascript_component(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        assert _rows(_outline(SVELTE / "lib" / "Plain.svelte")) == [
+            ("variable", "label", 2, 14),
+            ("function", "shout", 3, 12),
+        ]
+
+    def test_directory_outline_lists_components_without_members(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        outlines = {Path(o.file).name: o for o in astgrep.outline((str(SVELTE),))}
+        assert set(outlines) == {"Card.svelte", "Plain.svelte"}
+        assert all(not s.members for o in outlines.values() for s in o.symbols)
+
+    def test_show_finds_a_snippet_and_a_script_function(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        has_ast_grep: bool,
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{CARD}@row"], monkeypatch, capsys)
+        assert code == 0
+        assert "{#snippet row(item)}" in out
+        code, out, _ = _cg(["show", f"{CARD}@toggle"], monkeypatch, capsys)
+        assert code == 0
+        assert "open = !open;" in out
+
+    def test_find_lang_svelte_and_enclosing_symbol(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        has_ast_grep: bool,
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(
+            ["find", "--lang", "svelte", "open = !open", str(SVELTE)], monkeypatch, capsys
+        )
+        assert code == 0
+        assert "16:5  fn toggle" in out
+
+    def test_ast_refuses_with_a_reason(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, _, err = _cg(["ast", "toggle()", str(CARD)], monkeypatch, capsys)
+        assert code == 2
+        assert "no svelte grammar" in err
+
+
 # Destructuring found while fixing 30: it applies to every TypeScript/JavaScript file.
 def _rows(o: Outline) -> list[tuple[str, str, int, int]]:
     return [(s.kind.value, s.name, s.name_line, s.name_column) for s in o.symbols]
