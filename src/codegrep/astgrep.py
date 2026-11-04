@@ -678,9 +678,42 @@ def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[Js
     hidden = _specifiers_in_variables(objs, source) if language == "C" else {}
     out: list[JsonValue] = []
     for n, item in enumerate(objs):
+        if language == "Cpp":
+            item = _cpp_members(item, source)
         if (fixed := _c_item(item, source)) is not None:
             out.extend(_clean_names(i) for i in (*hidden.get(n, ()), fixed))
     return out
+
+
+_IDENTIFIER: Final = re.compile(r"[A-Za-z_]\w*")
+
+
+def _cpp_members(item: JsonObject, source: bytes) -> JsonObject:
+    """`item` with its members' kinds read from their declarations.
+
+    The default `cpp-member-field` claims `void *f();` as a field, since its
+    declarator is a pointer, and `cpp-member-method` claims a function-pointer
+    field `int (*cb)(int);` as a method named `(*cb)`. A member whose name is
+    followed by `(` in its declaration is a method; one named in parentheses is
+    a field.
+    """
+    members = jsonio.get_array(item, "members")
+    if not members:
+        return item
+    return {**item, "members": [_cpp_member(jsonio.obj(m), source) for m in members]}
+
+
+def _cpp_member(member: JsonObject, source: bytes) -> JsonObject:
+    kind, name = jsonio.get_str(member, "symbolType"), jsonio.get_str(member, "name")
+    # The last identifier: `(_Scanner::* _M_eat)` is a pointer to a member of `_Scanner`.
+    if kind == "method" and name.startswith("(") and (idents := _IDENTIFIER.findall(name)):
+        return {**member, "symbolType": "field", "name": idents[-1]}
+    if kind == "field":
+        lo, hi = _byte_range(member)
+        called = re.compile(rb"(?<![\w$])" + re.escape(name.encode()) + rb"\s*\(")
+        if called.search(source, lo, hi):
+            return {**member, "symbolType": "method"}
+    return member
 
 
 def _c_item(item: JsonObject, source: bytes) -> JsonObject | None:

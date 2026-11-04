@@ -58,6 +58,27 @@ rule:
 name: $NAME
 isPublic: false
 ---
+# A method declared in a class with a pointer or reference return type
+# (`void *f();`) is claimed first by the default `cpp-member-field`, and
+# `astgrep.py` re-kinds it; this rule lists the ones no default matches at all,
+# such as `void *operator new(size_t);`, whose name is not a `field_identifier`.
+id: cg-cpp-pointer-member-method
+language: Cpp
+role: member
+parentRuleIds: [cpp-class, cpp-struct]
+symbolType: method
+rule:
+  kind: field_declaration
+  has:
+    field: declarator
+    any: [{kind: pointer_declarator}, {kind: reference_declarator}]
+    has:
+      stopBy: {kind: function_declarator}
+      kind: function_declarator
+      has: {field: declarator, not: {kind: parenthesized_declarator}, pattern: $NAME}
+name: $NAME
+isPublic: false
+---
 # The defaults have no rule for a function *declaration* (a prototype, most of a
 # header), only for a definition. A declarator that is a function's own: directly
 # a `function_declarator` named by an identifier, or one under pointer wrappers

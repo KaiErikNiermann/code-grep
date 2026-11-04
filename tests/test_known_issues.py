@@ -1561,3 +1561,33 @@ class TestIssue36Var:
         (tmp_path / "d.ts").write_text("let { notExported } = o;\nexport const { yes } = o;\n")
         names = {s.name for o in astgrep.outline((str(tmp_path),)) for s in o.symbols}
         assert names == {"shown", "yes"}
+
+
+# --- 37. C++ pointer-returning method declarations listed as fields --------------
+class TestIssue37CppMembers:
+    def test_member_kinds(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "m.hpp"
+        f.write_text(
+            "struct A {\n"
+            "  void *f();\n"
+            "  int &g() const;\n"
+            "  int h();\n"
+            "  int (*cb)(int);\n"
+            "  int x = g2(1);\n"
+            "  void* operator new(size_t n);\n"
+            "  const char *const *names(int k);\n"
+            "  void (S::* eat)();\n"
+            "};\n"
+        )
+        (a,) = _outline(f).symbols
+        assert [(m.kind.value, m.name, m.name_line) for m in a.members] == [
+            ("method", "f", 2),
+            ("method", "g", 3),
+            ("method", "h", 4),
+            ("field", "cb", 5),
+            ("field", "x", 6),
+            ("method", "operator new", 7),
+            ("method", "names", 8),
+            ("field", "eat", 9),
+        ]

@@ -74,3 +74,18 @@ ast-grep outline s.cpp
 ```
 
 The local patch now covers all three. `outline_rules.yml` matches any depth of pointer/reference wrappers (`stopBy: {kind: function_declarator}`) and adds `cg-cpp-inline-method` (role `member`, `parentRuleIds: [cpp-class, cpp-struct]`, `kind: function_definition`). `_parse_symbol` in `src/codegrep/astgrep.py` takes the identifier out of a parenthesized name. That last one cannot be done with a supplemental rule, since the default rule claims the node first. Upstream, `c-function`/`cpp-function` could require `has: {field: declarator, kind: identifier}` (or `field_identifier`/`qualified_identifier` for C++), and a separate rule could reach the identifier through `parenthesized_declarator`.
+
+## Update 2026-11-04: in-class method declarations, and function-pointer fields
+
+Rechecked on 0.51.1; `cpp.yml` unchanged on main at e83806463b.
+
+```sh
+printf 'struct A {\n  void *f();\n  int &g();\n  int h();\n  int (*cb)(int);\n};\n' > m.hpp
+ast-grep outline m.hpp
+```
+
+0.51.1 lists `h` and `(*cb)` as methods, and `f` and `g` as fields. `cpp-member-method` requires a declaration's declarator to be a `function_declarator`, so a pointer or reference return type makes `cpp-member-field` claim the method as a field. And `cpp-member-method`'s `$NAME` accepts a `parenthesized_declarator`, so a function-pointer field is a method named `(*cb)`. `void *operator new(size_t);` declared in a class matches neither rule and is missing.
+
+Local patch: `_cpp_members` / `_cpp_member` in `src/codegrep/astgrep.py` re-kind a field whose name is followed by `(` in its declaration as a method, and a method named in parentheses as a field named by its last identifier (`(S::* eat)` is `eat`); `cg-cpp-pointer-member-method` in `src/codegrep/outline_rules.yml` lists the pointer-returning methods no default matches.
+
+Suggested fix upstream: let `cpp-member-method` reach the `function_declarator` through `pointer_declarator`/`reference_declarator` (as for `cpp-function` above), require its `$NAME` not be a `parenthesized_declarator`, and add `not: {has: {field: declarator, stopBy: end, kind: function_declarator}}` to `cpp-member-field`.
