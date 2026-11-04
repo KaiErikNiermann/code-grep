@@ -1,0 +1,69 @@
+# Outline rules for TypeScript, Tsx and JavaScript, written once. `astgrep.py`
+# expands this file once per language, replacing JS_LANGUAGE with the language
+# and JS_ID with a short id, since every rule names one language and the three
+# grammars share these node kinds. Passed with `--outline-rules` beside
+# `outline_rules.yml`.
+#
+# The defaults outline `let x = ...` but not a destructuring declaration, so a
+# Svelte 5 component's props (`let { a, b = 1 } = $props();`) are all missing.
+# Each top-level binding in one is listed as a variable: shorthand (`{ a }`),
+# renamed (`{ b: c }`), defaulted (`{ d = 2 }`), nested, array and rest
+# bindings. Names in a function's own body or parameters stay out.
+id: cg-JS_ID-destructured
+language: JS_LANGUAGE
+role: item
+symbolType: variable
+rule:
+  any:
+    - kind: shorthand_property_identifier_pattern
+    - {kind: identifier, inside: {kind: array_pattern}}
+    - {kind: identifier, inside: {kind: rest_pattern}}
+    - {kind: identifier, inside: {kind: pair_pattern, field: value}}
+    - {kind: identifier, inside: {kind: object_assignment_pattern, field: left}}
+  pattern: $NAME
+  inside:
+    stopBy:
+      any:
+        - kind: statement_block
+        - kind: class_body
+        - kind: arrow_function
+        - kind: function_expression
+        - kind: formal_parameters
+    any: [{kind: lexical_declaration}, {kind: variable_declaration}]
+    inside: {any: [{kind: program}, {kind: export_statement}]}
+name: $NAME
+isExported: {inside: {kind: export_statement, stopBy: end}}
+---
+# The defaults match `let` and `const` (`lexical_declaration`) but never `var`
+# (`variable_declaration`), so `var v = 1;` outlined to nothing. A `var` is a
+# variable, or a function when its value is one, as the defaults list a `let`
+# or `const` arrow function.
+id: cg-JS_ID-var
+language: JS_LANGUAGE
+role: item
+symbolType: variable
+rule:
+  kind: variable_declarator
+  has: {field: name, kind: identifier, pattern: $NAME}
+  not: {has: {field: value, any: [{kind: arrow_function}, {kind: function_expression}]}}
+  inside:
+    kind: variable_declaration
+    stopBy: neighbor
+    inside: {any: [{kind: program}, {kind: export_statement}], stopBy: neighbor}
+name: $NAME
+isExported: {inside: {kind: export_statement, stopBy: end}}
+---
+id: cg-JS_ID-var-function
+language: JS_LANGUAGE
+role: item
+symbolType: function
+rule:
+  kind: variable_declarator
+  has: {field: name, kind: identifier, pattern: $NAME}
+  all: [{has: {field: value, any: [{kind: arrow_function}, {kind: function_expression}]}}]
+  inside:
+    kind: variable_declaration
+    stopBy: neighbor
+    inside: {any: [{kind: program}, {kind: export_statement}], stopBy: neighbor}
+name: $NAME
+isExported: {inside: {kind: export_statement, stopBy: end}}

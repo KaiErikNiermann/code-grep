@@ -1530,3 +1530,34 @@ class TestIssue34TsKinds:
         assert code == 0
         assert "Rating" in out
         assert " C" not in out
+
+
+# --- 36. TS/JS `var` declarations not outlined ------------------------------------
+class TestIssue36Var:
+    @pytest.mark.parametrize("ext", ["ts", "tsx", "js"])
+    def test_var_declarations(self, ext: str, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / f"v.{ext}"
+        f.write_text(
+            "var a = 1, b = () => 2;\n"
+            "export var c = function () {};\n"
+            "var { d } = o;\n"
+            "function f() { var inner = 1; }\n"
+            "for (var i = 0; i < 3; i++) {}\n"
+        )
+        assert _rows(_outline(f)) == [
+            ("variable", "a", 1, 5),
+            ("function", "b", 1, 12),
+            ("function", "c", 2, 12),
+            ("variable", "d", 3, 7),
+            ("function", "f", 4, 10),
+        ]
+
+    def test_directory_outline_lists_only_exported_ones(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        (tmp_path / "m.js").write_text("var hidden = 1;\nexport var shown = 2;\n")
+        (tmp_path / "d.ts").write_text("let { notExported } = o;\nexport const { yes } = o;\n")
+        names = {s.name for o in astgrep.outline((str(tmp_path),)) for s in o.symbols}
+        assert names == {"shown", "yes"}

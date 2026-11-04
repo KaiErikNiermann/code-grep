@@ -11,15 +11,17 @@ from __future__ import annotations
 
 import bisect
 import functools
+import hashlib
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from itertools import chain
 from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
 
 from codegrep import cdecl, gdscript, jsonio, redscript, ripgrep, svelte
 from codegrep.jsonio import JsonObject, JsonValue
@@ -118,16 +120,65 @@ NO_OUTLINE_RULES: Final[frozenset[str]] = frozenset({"haskell"})
 # Extensions ast-grep does not know, mapped to a language; the file says why it is needed.
 _SG_CONFIG: Final = Path(__file__).with_name("sgconfig.yml")
 
-# Extra outline rules added on top of ast-grep's defaults; the file says what they fix.
+# Extra outline rules added on top of ast-grep's defaults; the files say what they fix.
 _OUTLINE_RULES: Final = Path(__file__).with_name("outline_rules.yml")
-_OUTLINE_ARGS: Final = (
-    "outline",
-    "--json=compact",
-    "--color",
-    "never",
-    "--outline-rules",
-    str(_OUTLINE_RULES),
+
+
+class _RuleTemplate(NamedTuple):
+    """Outline rules written once for grammars that share node kinds."""
+
+    file: Path
+    # `{prefix}_ID` and `{prefix}_LANGUAGE` are replaced in each copy.
+    prefix: str
+    languages: tuple[tuple[str, str], ...]
+
+
+_RULE_TEMPLATES: Final = (
+    _RuleTemplate(
+        Path(__file__).with_name("outline_rules_js.yml"),
+        "JS",
+        (("ts", "TypeScript"), ("tsx", "Tsx"), ("js", "JavaScript")),
+    ),
 )
+
+
+@functools.cache
+def _outline_args() -> tuple[str, ...]:
+    return (
+        "outline",
+        "--json=compact",
+        "--color",
+        "never",
+        "--outline-rules",
+        str(_OUTLINE_RULES),
+        "--outline-rules",
+        str(_expanded_rule_templates()),
+    )
+
+
+def _expanded_rule_templates() -> Path:
+    """Every `_RULE_TEMPLATES` file with a copy of each rule per language, in the user cache.
+
+    Named by a hash of its content, so an edited template gets a new file, and
+    written to a temporary name first, so a concurrent run never reads half of one.
+    """
+    text = "\n---\n".join(
+        t.file.read_text()
+        .replace(f"{t.prefix}_ID", short)
+        .replace(f"{t.prefix}_LANGUAGE", language)
+        for t in _RULE_TEMPLATES
+        for short, language in t.languages
+    )
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "codegrep"
+    target = cache / f"outline_rules-{digest}.yml"
+    if not target.is_file():
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=cache, suffix=".tmp", delete=False) as fh:
+            fh.write(text)
+        Path(fh.name).replace(target)
+    return target
+
 
 # Statement-like macros that C extension code writes bare, with no trailing `;`.
 # tree-sitter cannot expand macros, so it misreads what follows one: a
@@ -349,7 +400,7 @@ def _read_here(path: str, lang: str | None) -> bool:
 
 def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]:
     _check_language(lang)
-    args = list(_OUTLINE_ARGS)
+    args = list(_outline_args())
     if lang:
         args += ["--lang", lang]
     # `--stdin` input counts as a file, so a re-parse asks for a directory's view.
@@ -546,7 +597,7 @@ def _reparse(
     # redscript has no `public` on a type and no modules: every top-level name is
     # global, but Swift's `exports` keeps only what is marked `public`.
     mode = ["--items", "structure"] if items_mode and redscript_file else items_mode
-    stdin_args = [*_OUTLINE_ARGS, *mode, "--stdin", "--lang", rewritten[0]]
+    stdin_args = [*_outline_args(), *mode, "--stdin", "--lang", rewritten[0]]
     reparsed = _outline_records(_run(stdin_args, stdin=rewritten[1]))
     record = jsonio.obj(reparsed[0]) if reparsed else {}
     # A C++ header re-parsed from C reports the grammar that actually read it.
@@ -718,7 +769,7 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
             f"cannot outline {path}: ast-grep does not recognise its language. "
             "Pass --lang to name it."
         )
-    records = _outline_records(_run([*_OUTLINE_ARGS, "--stdin", "--lang", guessed], stdin=source))
+    records = _outline_records(_run([*_outline_args(), "--stdin", "--lang", guessed], stdin=source))
     entry = jsonio.obj(records[0]) if records else {}
     language = jsonio.get_str(entry, "language", guessed)
     items = jsonio.get_array(entry, "items")
@@ -870,7 +921,7 @@ def _scan(rule: str, stdin: str) -> list[JsonObject]:
 
 def _stdin_items(text: str, lang: str) -> list[JsonValue]:
     """The outline items of `text` read from stdin as `lang`."""
-    records = _outline_records(_run([*_OUTLINE_ARGS, "--stdin", "--lang", lang], stdin=text))
+    records = _outline_records(_run([*_outline_args(), "--stdin", "--lang", lang], stdin=text))
     return jsonio.get_array(jsonio.obj(records[0]), "items") if records else []
 
 
