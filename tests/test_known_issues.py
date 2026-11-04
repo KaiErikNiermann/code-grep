@@ -1718,3 +1718,20 @@ class TestIssue41NamesAndPositions:
             3,
             8,
         )
+
+
+# --- 42. C/C++ typedefs through a calling-convention macro or `extern "C"` --------
+class TestIssue42WinapiTypedefs:
+    def test_typedefs(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "w.cpp"
+        f.write_text(
+            "typedef LONG (WINAPI *t_Fn)(int);\n"
+            'extern "C" typedef BOOL (WINAPI *t_X)(void);\n'
+            'extern "C" typedef int myint;\n'
+        )
+        assert _rows(_outline(f)) == [
+            ("type", "t_Fn", 1, 23),
+            ("type", "t_X", 2, 34),
+            ("type", "myint", 3, 24),
+        ]

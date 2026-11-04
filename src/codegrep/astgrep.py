@@ -196,6 +196,12 @@ _STATEMENT_MACROS: Final[dict[str, str]] = {
     "Py_UNBLOCK_THREADS": ";",
 }
 _STATEMENT_MACRO_RE: Final = re.compile(r"\b(?:" + "|".join(_STATEMENT_MACROS) + r")\b")
+# tree-sitter-c's `linkage_specification` takes a function definition, a
+# declaration or a `{}` list, not a typedef, so `extern "C" typedef T (*f)(int);`
+# reads `typedef` as a type name and `T(...)` as a function. The linkage is
+# blanked to its width, leaving a plain typedef
+# (.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md).
+_LINKAGE_BEFORE_TYPEDEF: Final = re.compile(r'\bextern\s+"C(?:\+\+)?"\s+(?=typedef\b)')
 
 # ast-grep's outline `language` value -> its `--lang` name, for the C family.
 _C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
@@ -992,8 +998,10 @@ def _outline_records(out: str) -> list[JsonValue]:
 
 
 def _without_statement_macros(source: str) -> str:
-    """`source` with `_STATEMENT_MACROS` expanded, each padded to its own width."""
-    return _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
+    """`source` with `_STATEMENT_MACROS` expanded and `extern "C"` blanked before a
+    typedef, each padded to its own width."""
+    expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
+    return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: " " * len(m[0]), expanded)
 
 
 def outline_of(file: str) -> Outline | None:
