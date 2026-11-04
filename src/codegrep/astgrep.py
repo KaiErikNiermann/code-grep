@@ -328,10 +328,12 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
     if not name:
         return span.start, node_col_0 + 1
     matches = _name_matches(file, span, name)
-    if (first := next(matches, None)) is None and "::" in name:
-        # A qualified name rejoined from several lines is not in the source as
-        # written; its last part, the name being defined, is.
-        matches = _name_matches(file, span, name.rsplit("::", 1)[1])
+    if (first := next(matches, None)) is None and ("::" in name or "<" in name):
+        # A qualified name or a specialisation rejoined from several lines is not
+        # in the source as written; its last part, without template arguments
+        # (which may hold `::` of their own), is.
+        bare = cdecl.without_template_args(name).rsplit("::", 1)[-1]
+        matches = _name_matches(file, span, bare)
         first = next(matches, None)
     if first is None:
         return span.start, node_col_0 + 1
@@ -360,6 +362,8 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     start_line = jsonio.get_int(start, "line") + 1  # ast-grep JSON is 0-indexed
     end_line = jsonio.get_int(end, "line") + 1
     name = jsonio.get_str(raw, "name")
+    if "\n" in name:
+        name = cdecl.one_line(name)
     if paren := _PAREN_DECLARATOR_NAME.match(name):
         name = paren[1]
     raw_kind = jsonio.get_str(raw, "symbolType", "other")

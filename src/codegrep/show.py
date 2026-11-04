@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from codegrep import astgrep
+from codegrep import astgrep, cdecl
 from codegrep.models import Outline, Span, Symbol
 
 # FILE:LINE, FILE@SYMBOL, or bare FILE. The line form matches `grep -n` output
@@ -121,20 +121,10 @@ def _out_of_line(flat: tuple[Symbol, ...], member: Symbol) -> Symbol | None:
             s
             for qual in (f"{parent}::{member.name}" for parent in parents)
             for s in flat
-            if (name := _without_template_args(s.name)) == qual or name.endswith(f"::{qual}")
+            if (name := cdecl.without_template_args(s.name)) == qual or name.endswith(f"::{qual}")
         ),
         None,
     )
-
-
-_TEMPLATE_ARGS: Final = re.compile(r"<[^<>]*>")
-
-
-def _without_template_args(name: str) -> str:
-    """`B<T>::swap` as `B::swap`: a class template's members are defined with its arguments."""
-    while (stripped := _TEMPLATE_ARGS.sub("", name)) != name:
-        name = stripped
-    return name
 
 
 def _find_symbol(outline: Outline, name: str) -> Symbol | None:

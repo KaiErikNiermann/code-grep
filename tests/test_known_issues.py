@@ -1693,3 +1693,28 @@ class TestIssue40EmptyAndLatin1:
         f = tmp_path / "l.py"
         f.write_bytes(b"# -*- coding: iso-8859-1 -*-\ns = 'v\xe9rit\xe9'\ndef f():\n    pass\n")
         assert _rows(_outline(f)) == [("variable", "s", 2, 1), ("function", "f", 3, 5)]
+
+
+# --- 41. Multi-line names outside C/C++, specialisation positions ------------------
+class TestIssue41NamesAndPositions:
+    def test_rust_impl_over_a_multi_line_type(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "i.rs"
+        f.write_text("struct S<T>(T);\nimpl<T> Trait for S<\n    // comment\n    T,\n> {}\n")
+        assert [s.name for s in _outline(f).symbols] == ["S", "S<T>"]
+
+    def test_specialisation_is_placed_at_its_name(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "s.hpp"
+        f.write_text(
+            "template <class T, class U> struct Scan;\n"
+            "template <class T>\n"
+            "struct Scan<T,\n"
+            "            std::integer_sequence<T>> {};\n"
+        )
+        spec = _outline(f).symbols[-1]
+        assert (spec.name, spec.name_line, spec.name_column) == (
+            "Scan<T, std::integer_sequence<T>>",
+            3,
+            8,
+        )
