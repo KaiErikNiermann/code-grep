@@ -730,7 +730,9 @@ main.gd Python
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-28.
 
-## 29. A C prototype is missing from the outline, and each `struct T` parameter in it is listed as a struct, all at the first one's column
+## ~~29. A C prototype is missing from the outline, and each `struct T` parameter in it is listed as a struct, all at the first one's column~~
+
+**Fixed** in `beee7da`. `cg-c-prototype` and `cg-cpp-prototype` in `src/codegrep/outline_rules.yml` list a top-level declaration whose declarator is a function's own, directly or under pointer or reference wrappers, so `int point_dist(...)` and `const char *name_of(...)` are listed; `int (*fp)(int);` stays a variable and a prototype inside a function body is not listed. In C, the bundled `c-global-variable` rule claims `char *f(void);` first as a variable, and `_c_family_items` in `src/codegrep/astgrep.py` re-kinds it. The same function drops a struct, union, enum or class specifier with no body unless it is a whole forward declaration (`struct opaque;`). The repro now lists `struct point` and `fn point_dist` (3:5). On CPython 3.14's 306 installed headers: 3,243 prototypes added, 375 re-kinded from variable, 218 struct and 5 enum references dropped, none of them definitions; on libstdc++'s `bits/`, 748 added and 68 references dropped. The bundled-rule gaps are recorded in `.upstream-issues/ast-grep-outline-c-prototypes-missing-and-type-references-listed-2026-11-04.md`.
 
 A top-level function declaration (a prototype, as in every header) is not outlined. The `struct point` types in its parameter list are, one per parameter, with no range, and both are placed on the first parameter's `struct`:
 
@@ -752,7 +754,9 @@ Raw `ast-grep outline --json=compact p.h` (0.51.0) returns the same three `struc
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-03.
 
-## 30. `.svelte` files cannot be outlined without `--lang`, and with `--lang typescript` the markup is silently missing
+## ~~30. `.svelte` files cannot be outlined without `--lang`, and with `--lang typescript` the markup is silently missing~~
+
+**Fixed** in `49240c5`, with `bd1d58d` for the props. `src/codegrep/svelte.py` finds the `<script>` bodies with tree-sitter-svelte; ast-grep outlines them from stdin as their own language (`lang="ts"`, else JavaScript) with the rest of the file blanked, so lines and columns are the real file's. `{#snippet}` blocks are listed as definitions (kind `snippet`), also when passed to a child component, and a nested one is its parent's member. The header says `Svelte`, and `--lang typescript` or `javascript` on a `.svelte` still reads it as a component. Props destructured from `$props()` were missing too, since ast-grep lists no destructured binding in any TypeScript or JavaScript file; `bd1d58d` lists each one (`.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`). Directory outlines walk `.svelte` files, `cg find --lang svelte` searches them, and `cg ast` refuses them with a reason. `src/App.svelte` there now outlines to 54 symbols under `Svelte`. On 314 local components no script definition that `--lang typescript` found is lost (the differences are 3 corrupt files, `{@const}` template locals and markup misread as TypeScript), and 242 destructured bindings are added.
 
 Seen 2026-11-04 in a Svelte GUI crate (`crates/app-gui`), cg 0.1.0:
 
@@ -772,7 +776,9 @@ With `--lang typescript` the `<script>` block's definitions come out at correct 
 
 Why it matters: the error suggests `--lang` as the fix, and the output then looks like a complete outline of the file.
 
-## 31. `cg errors` reports "No diagnostics" and exits 0 for a `cargo test` log with a failing test
+## ~~31. `cg errors` reports "No diagnostics" and exits 0 for a `cargo test` log with a failing test~~
+
+**Fixed** in `68a8a22`. `parse_rustc` reports each panic at its `panicked at file:line:col` location, with the Rust 1.73+ message from the next lines, or the pre-1.73 quoted message (one line or several), and with or without the thread id. A panic is named after the `---- NAME stdout ----` section it is in, so a doctest's, which panics on thread `main`, is reported once under the doctest's name. A failing test with no panic (one returning `Err`) is reported without a location, with its `Error:` line. cargo's `test failed, to rerun pass --lib` is dropped. The repro now gives `error crates/app-core/tests/embedded_ledger.rs:24:5 ledger_docs_are_current docs/ledger.md is out of date`; checked on rustc 1.101.0-nightly logs of `cargo test`, `cargo test -q` and a doctest (`tests/fixtures/diagnostics/cargo-test-*.txt`). The exit code is still 0 even when errors are reported, which is recorded as 35.
 
 Seen 2026-11-04 in a Rust workspace, cg 0.1.0. The log is `cargo test -q --workspace`, which exited 101 with one failure:
 
@@ -787,3 +793,85 @@ The `panicked at <file>:<line>:<col>:` line has the same location shape as a rus
 **Severity:** high. The help says `cg errors` replaces grepping build/test output, and a failing test suite then reads as clean. A caller that trusts the exit code or the "No diagnostics" line moves on with a red suite.
 
 Why it matters: Rust test failures are the most common thing piped into it after build errors, and the panic location is the one line a reader needs.
+
+## 32. A C++ name that spans lines, or follows an unexpanded macro, is outlined with the newline and the type in it
+
+Seen 2026-11-04 while checking 29 on libstdc++'s `bits/` headers, cg 0.1.0:
+
+```
+$ printf 'template <class T> struct basic_string { void swap(basic_string&); };\n\ntemplate <class T>\nvoid basic_string<T>::\n  swap(basic_string& s) {}\n\n#define CONSTEXPR constexpr\nCONSTEXPR pair<int, int>\n  minmax(int a, int b);\n' > names.hpp
+$ cg outline names.hpp; echo "exit=$?"
+names.hpp Cpp
+  1:27     struct basic_string
+    1:47     fn     swap
+  4:1      fn     basic_string<T>::
+  swap  [4-5]
+  8:1      fn     pair<int, int>
+  minmax  [8-9]
+4 symbol(s)
+exit=0
+```
+
+The names are `'basic_string<T>::\n  swap'` and `'pair<int, int>\n  minmax'`. The first is a qualified name broken across lines. In the second, tree-sitter reads `CONSTEXPR` as the type, because it cannot expand the macro, and `pair<int, int> minmax` becomes the declarator. In libstdc++'s 189 `bits/` headers, 403 function names carried whitespace before 29 was fixed, and 433 after it (the prototypes add 30 at the same rate). `cg show F@swap` cannot find either one, and the outline breaks its own one-line-per-symbol layout.
+
+**Severity:** medium. Out-of-line member definitions and macro-prefixed declarations (`_GLIBCXX20_CONSTEXPR`, `Q_DECL_EXPORT`, `API_EXPORT`) are common in C++ code.
+
+Why it matters: the name is the lookup key for `cg show` and the text an LSP call is aimed at, and here it is neither.
+
+## 33. C typedefs, function-pointer variables, and a struct defined in a variable's declaration are not outlined
+
+Seen 2026-11-04 while fixing 29, cg 0.1.0:
+
+```
+$ printf 'typedef struct point { int x; } point_t;\ntypedef struct { int y; } anon_t;\ntypedef int (*cmp_fn)(const void *, const void *);\nstruct node { int v; } head;\nstatic int (*handler)(int);\n' > types.h
+$ cg outline types.h; echo "exit=$?"
+types.h C
+  1:16     struct point
+    1:28     field  x
+  4:24     var    head
+3 symbol(s)
+exit=0
+```
+
+None of the three typedef names (`point_t`, `anon_t`, `cmp_fn`) is listed, `struct node` is hidden inside the `head` variable that declares it, and `handler` is missing entirely. Raw `ast-grep outline` 0.51.1 gives the same: its C rules have no `type_definition` rule, an item nested in another is not listed, and `c-global-variable` needs an identifier reachable through the declarator, which a `parenthesized_declarator` hides.
+
+**Severity:** medium. `typedef struct { ... } name_t;` is how most C libraries name their types, so a header outline loses most of them.
+
+Why it matters: the outline looks complete, and `cg show types.h@anon_t` finds nothing to show.
+
+## 34. A TypeScript type alias is outlined as a `struct`, and a typed `let` as a `const`
+
+Seen 2026-11-04 while fixing 30, cg 0.1.0:
+
+```
+$ printf "type Rating = 'a' | 'b';\nlet typed: number = 1;\n" > kinds.ts
+$ cg outline kinds.ts; echo "exit=$?"
+kinds.ts TypeScript
+  1:6      struct Rating
+  2:5      const  typed
+2 symbol(s)
+exit=0
+```
+
+`--json` gives `"kind": "class"`, `"raw_kind": "struct"` for `Rating`, so `cg outline --kind type` leaves it out and `--kind class` includes it. ast-grep's `ts-top-level-const-typed` rule does not check the keyword, which is why `typed` is a constant (recorded in `.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`; destructured bindings were fixed in `bd1d58d`, a plain typed `let` was not).
+
+**Severity:** low. The name and position are right; the kind is wrong.
+
+Why it matters: kind filters (`--kind`) silently include or drop these symbols.
+
+## 35. `cg errors` exits 0 when it reports errors
+
+Seen 2026-11-04 while fixing 31, cg 0.1.0:
+
+```
+$ printf 'error[E0308]: mismatched types\n  --> src/main.rs:5:9\n' | cg errors; echo "exit=$?"
+error   src/main.rs:5:9                                 E0308  mismatched types
+1 error(s), 0 warning(s) from cargo
+exit=0
+```
+
+The exit code is the same for a clean log and for one with errors, so a script cannot branch on it: `cargo build 2>&1 | cg errors && deploy` deploys either way. The help does not say what the exit code means.
+
+**Severity:** medium. Whether to exit non-zero on errors is a design choice (grep exits 0 on a match), but it is not documented, and 31's record assumed callers trust it.
+
+Why it matters: `cg errors` replaces a `grep '^error'` filter, and `grep -q '^error'` gives scripts exactly this signal.
