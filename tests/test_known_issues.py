@@ -1223,8 +1223,12 @@ class TestIssue29CPrototypes:
         _need(has_ast_grep, "ast-grep")
         o = _outline(C_PROTOTYPES / "protos.h")
         assert o.language == "C"
+        # The typedef and the function-pointer variable are listed since 33.
         assert [(s.kind.value, s.name, s.name_line, s.name_column) for s in o.symbols] == [
-            *PROTOTYPES_COMMON,
+            *PROTOTYPES_COMMON[:2],
+            ("type", "point_t", 3, 22),
+            *PROTOTYPES_COMMON[2:],
+            ("variable", "handler", 8, 14),
             ("variable", "counter", 9, 5),
             ("function", "done", 10, 6),
             ("function", "uses", 11, 6),
@@ -1375,6 +1379,60 @@ class TestDestructuredBindings:
             ("constant", "w", 2, 12),
             ("constant", "plain", 3, 7),
         ]
+
+
+# --- 33. C typedefs, function-pointer variables, structs inside a variable ------
+C_TYPEDEFS = FIXTURES / "c_typedefs"
+
+
+class TestIssue33CTypedefs:
+    def test_every_shape(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(C_TYPEDEFS / "types.h")
+        assert _rows(o) == [
+            ("class", "point", 1, 16),
+            ("type", "point_t", 1, 33),
+            ("type", "anon_t", 2, 34),
+            ("type", "cmp_fn", 3, 15),
+            ("type", "color_t", 4, 29),
+            ("type", "ulong_t", 5, 23),
+            ("type", "point_ref_t", 6, 22),
+            ("type", "name_t", 7, 14),
+            ("class", "node", 8, 8),
+            ("variable", "head", 8, 24),
+            ("variable", "handler", 9, 14),
+            ("variable", "table", 10, 7),
+            ("variable", "with_init", 11, 7),
+            ("function", "get_handler", 12, 7),
+            ("function", "f", 13, 6),
+        ]
+        members = {s.name: [m.name for m in s.members] for s in o.symbols}
+        assert members["anon_t"] == ["y", "z"]
+        assert members["color_t"] == ["RED", "GREEN"]
+        assert members["node"] == ["v"]
+
+    def test_named_struct_inside_an_anonymous_typedef_is_its_member(
+        self, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        (outer,) = _outline(C_TYPEDEFS / "nest.h").symbols
+        assert (outer.kind.value, outer.name) == ("type", "outer_t")
+        assert [(m.raw_kind, m.name) for m in outer.members] == [
+            ("struct", "inner"),
+            ("field", "in"),
+            ("field", "b"),
+        ]
+
+    def test_show_a_typedef(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        has_ast_grep: bool,
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{C_TYPEDEFS / 'types.h'}@anon_t"], monkeypatch, capsys)
+        assert code == 0
+        assert "typedef struct { int y; int z; } anon_t;" in out
 
 
 # --- 34. TS type alias listed as `struct`, typed `let` as `const` -----------------

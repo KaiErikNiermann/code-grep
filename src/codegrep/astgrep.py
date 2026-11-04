@@ -599,28 +599,85 @@ _SPECIFIERS: Final = frozenset(
 _FORWARD_DECLARATION_END: Final = re.compile(rb"\s*;")
 
 
+# Items of the `cg-c-typedef` rules, which say `struct` for want of a `type`.
+_TYPEDEF_KINDS: Final = frozenset({"type_definition", "type_identifier"})
+
+
 def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[JsonValue]:
-    """`items` without type references, and with prototypes the C defaults call variables."""
+    """`items` without type references, with typedefs as types, and with each item
+    the C defaults misread corrected: a prototype called a variable, a struct
+    hidden in the variable it declares."""
     if language not in _C_FAMILY:
         return items
     try:
         source = Path(path).read_bytes()
     except OSError:
         return items
+    objs = [jsonio.obj(i) for i in items]
+    hidden = _specifiers_in_variables(objs, source) if language == "C" else {}
     out: list[JsonValue] = []
-    for value in items:
-        item = jsonio.obj(value)
-        kind, signature = jsonio.get_str(item, "astKind"), jsonio.get_str(item, "signature")
-        if kind in _SPECIFIERS and "{" not in signature:
-            end = jsonio.get_int(jsonio.get_obj(jsonio.get_obj(item, "range"), "byteOffset"), "end")
-            if not _FORWARD_DECLARATION_END.match(source, end):
-                continue
-        elif kind == "declaration" and jsonio.get_str(item, "symbolType") == "variable":
-            name = re.escape(jsonio.get_str(item, "name"))
-            if re.search(rf"(?<!\w){name}\s*\(", signature):
-                item = {**item, "symbolType": "function"}
-        out.append(item)
+    for n, item in enumerate(objs):
+        if (fixed := _c_item(item, source)) is not None:
+            out.extend((*hidden.get(n, ()), fixed))
     return out
+
+
+def _c_item(item: JsonObject, source: bytes) -> JsonObject | None:
+    """`item` corrected, or None for a struct, union or enum that is only a type reference."""
+    kind, signature = jsonio.get_str(item, "astKind"), jsonio.get_str(item, "signature")
+    if kind in _SPECIFIERS and "{" not in signature:
+        return item if _FORWARD_DECLARATION_END.match(source, _byte_range(item)[1]) else None
+    if kind in _TYPEDEF_KINDS:
+        return {**item, "symbolType": "type"}
+    if kind == "declaration" and jsonio.get_str(item, "symbolType") == "variable":
+        name = re.escape(jsonio.get_str(item, "name"))
+        if re.search(rf"(?<!\w){name}\s*\(", signature):
+            return {**item, "symbolType": "function"}
+    return item
+
+
+# A struct, union or enum defined in a top-level declaration (`struct n {...} head;`).
+_DECLARED_SPECIFIERS_RULE: Final = """id: declared-specifiers
+language: c
+rule:
+  any: [{kind: struct_specifier}, {kind: union_specifier}, {kind: enum_specifier}]
+  has: {field: body, any: [{kind: field_declaration_list}, {kind: enumerator_list}]}
+  inside: {kind: declaration, inside: {kind: translation_unit}}"""
+
+
+def _specifiers_in_variables(objs: list[JsonObject], source: bytes) -> dict[int, list[JsonObject]]:
+    """Index in `objs` -> the struct items defined in that C variable's declaration.
+
+    The default `c-global-variable` item for `struct node {...} head;` hides the
+    `struct node` inside it, so each such specifier is outlined again on its own,
+    with a `;` written after it and the rest of the file blanked.
+    """
+    variables = {
+        n: _byte_range(i)
+        for n, i in enumerate(objs)
+        if jsonio.get_str(i, "astKind") == "declaration" and "{" in jsonio.get_str(i, "signature")
+    }
+    if not variables:
+        return {}
+    found = _outline_specifiers(source, _specifier_spans(source, variables.values()))
+    return {n: [f for f in found if a <= _byte_range(f)[0] < b] for n, (a, b) in variables.items()}
+
+
+def _specifier_spans(source: bytes, within: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Byte ranges of the specifiers with a body declared at the top of `source`, in `within`."""
+    ranges = list(within)
+    spans = (_byte_range(m) for m in _scan(_DECLARED_SPECIFIERS_RULE, source.decode()))
+    return [(lo, hi) for lo, hi in spans if any(a <= lo < b for a, b in ranges)]
+
+
+def _outline_specifiers(source: bytes, spans: list[tuple[int, int]]) -> list[JsonObject]:
+    edited = bytearray(source)
+    for _, hi in spans:
+        if hi < len(edited) and edited[hi] != 0x0A:
+            edited[hi] = ord(";")
+    if not spans or (kept := _only(bytes(edited), [(lo, hi + 1) for lo, hi in spans])) is None:
+        return []
+    return [jsonio.obj(i) for i in _stdin_items(kept, "c")]
 
 
 def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
