@@ -1097,3 +1097,94 @@ class TestIssue28GdScript:
         code, _, err = _cg(["ast", "f($$$)", str(GD_PLAYER)], monkeypatch, capsys)
         assert code == 2
         assert "no gdscript grammar" in err
+
+
+# --- 31. `cargo test` failures read as "No diagnostics" ---------------------------
+# `cargo-test-*.txt` are rustc 1.101.0-nightly logs of a crate with three failing
+# unit tests (an `assert_eq!`, a `panic!`, an `Err` return) and a failing doctest.
+CARGO_UNIT_EXPECTED = {
+    ("src/lib.rs", 9, 15, "tests::eq", "assertion `left == right` failed; left: 2; right: 3"),
+    ("src/lib.rs", 11, 16, "tests::msg", "plain message"),
+    (None, None, None, "tests::err", 'Error: "returned"'),
+}
+
+
+class TestIssue31CargoTestPanics:
+    def test_issue_repro(self) -> None:
+        text = (
+            "ledger_docs_are_current --- FAILED\n\n"
+            "thread 'ledger_docs_are_current' (2504122) panicked at "
+            "crates/app-core/tests/embedded_ledger.rs:24:5:\n"
+            "docs/ledger.md is out of date\n\n"
+            "failures:\n    ledger_docs_are_current\n"
+            "test result: FAILED. 2 passed; 1 failed; 0 ignored\n"
+        )
+        for tool in (None, "cargo"):
+            (d,) = parse_all(text, tool=tool)
+            assert (d.file, d.line, d.column) == (
+                "crates/app-core/tests/embedded_ledger.rs",
+                24,
+                5,
+            )
+            assert (d.code, d.message) == (
+                "ledger_docs_are_current",
+                "docs/ledger.md is out of date",
+            )
+
+    @pytest.mark.parametrize("log", ["q", "full"])
+    def test_every_failing_unit_test_is_reported_once(self, log: str) -> None:
+        text = (FIXTURES / "diagnostics" / f"cargo-test-{log}.txt").read_text()
+        diags = parse_all(text)
+        assert {(d.file, d.line, d.column, d.code, d.message) for d in diags} == (
+            CARGO_UNIT_EXPECTED
+        )
+        assert len(diags) == len(CARGO_UNIT_EXPECTED)
+
+    def test_doctest_panic_is_named_for_the_doctest(self) -> None:
+        # The doctest binary panics on thread `main`; the `---- NAME stdout ----`
+        # section is what names the test, and it must not be reported twice.
+        (d,) = parse_all((FIXTURES / "diagnostics" / "cargo-test-doc.txt").read_text())
+        assert (d.file, d.line, d.code) == ("src/lib.rs", 3, "src/lib.rs - foo (line 1)")
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            # Before Rust 1.73 the quoted message came first, on one line ...
+            (
+                "thread 'a::b' panicked at 'boom', src/x.rs:1:2\n",
+                ("src/x.rs", 1, 2, "a::b", "boom"),
+            ),
+            # ... or over several, for `assert_eq!`.
+            (
+                "thread 'main' panicked at 'assertion failed: `(left == right)`\n"
+                "  left: `1`,\n right: `2`', src/lib.rs:5:9\n",
+                (
+                    "src/lib.rs",
+                    5,
+                    9,
+                    None,
+                    "assertion failed: `(left == right)`; left: `1`,; right: `2`",
+                ),
+            ),
+            # 1.73 to 1.8x: no thread id.
+            (
+                "thread 'it' panicked at C:\\w\\t.rs:3:4:\nnope\n",
+                ("C:\\w\\t.rs", 3, 4, "it", "nope"),
+            ),
+            # A failed test with no panic and no `Error:` line still counts.
+            ("test it ... FAILED\n", (None, None, None, "it", "test failed")),
+        ],
+        ids=["old-one-line", "old-multi-line", "no-thread-id-drive", "bare-failed"],
+    )
+    def test_panic_shapes(
+        self, text: str, expected: tuple[str | None, int | None, int | None, str | None, str]
+    ) -> None:
+        (d,) = parse_all(text, tool="cargo")
+        assert (d.file, d.line, d.column, d.code, d.message) == expected
+
+    def test_two_location_less_failures_are_not_merged(self) -> None:
+        diags = parse_all("test a ... FAILED\ntest b ... FAILED\n")
+        assert [d.code for d in diags] == ["a", "b"]
+
+    def test_cargo_rerun_hint_is_not_a_diagnostic(self) -> None:
+        assert parse_all("error: test failed, to rerun pass `--lib`\n") == ()

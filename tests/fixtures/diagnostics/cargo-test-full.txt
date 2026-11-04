@@ -1,0 +1,36 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (target/debug/build/rustpanic/fa7d59c53ee33817/out/rustpanic-HASH)
+
+running 4 tests
+test tests::err ... FAILED
+test tests::ok ... ok
+test tests::msg ... FAILED
+test tests::eq ... FAILED
+
+failures:
+
+---- tests::err stdout ----
+Error: "returned"
+
+---- tests::msg stdout ----
+
+thread 'tests::msg' (4242) panicked at src/lib.rs:11:16:
+plain message
+
+---- tests::eq stdout ----
+
+thread 'tests::eq' (4242) panicked at src/lib.rs:9:15:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::eq
+    tests::err
+    tests::msg
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

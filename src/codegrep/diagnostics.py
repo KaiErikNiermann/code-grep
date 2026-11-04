@@ -52,17 +52,144 @@ def _sev(word: str) -> Severity:
 # throws away -- the single most common filter in the logs (501 occurrences).
 _RUSTC_HEAD: Final = re.compile(r"^(?P<sev>error|warning)(?:\[(?P<code>[A-Z]\d+)\])?: (?P<msg>.*)$")
 _RUSTC_LOC: Final = re.compile(rf"^\s*--> {_FILE}:(?P<line>\d+):(?P<col>\d+)")
+# cargo's own closing lines, which restate diagnostics already reported. The
+# `test failed, to rerun pass --lib` line is matched by substring instead, since
+# it starts with `test` or `doctest`.
+_RUSTC_SUMMARIES: Final = ("could not compile", "aborting due to")
 
 
 def parse_rustc(text: str) -> tuple[Diagnostic, ...]:
-    out: list[Diagnostic] = []
+    """Compiler diagnostics, then test panics, then failed tests that did not panic."""
     lines = text.splitlines()
+    panics = _rust_panics(lines)
+    panicked = {d.code for d in panics}
+    returned = _rust_test_errors(lines)
+    failed = tuple(
+        _rust_diag(None, None, None, name, returned.get(name, "test failed"))
+        for name in _rust_failed_tests(lines)
+        if name not in panicked
+    )
+    return (*_rustc_compiler(lines), *panics, *failed)
+
+
+def _rust_diag(
+    file: str | None, line: int | None, col: int | None, code: str | None, msg: str
+) -> Diagnostic:
+    return Diagnostic(
+        tool="cargo",
+        severity=Severity.ERROR,
+        file=file,
+        line=line,
+        column=col,
+        code=code,
+        message=msg,
+    )
+
+
+# A panic names its thread, which libtest names after the test; Rust 1.9x adds
+# the thread id in parentheses. Since 1.73 the location ends the line and the
+# message follows on the next lines; before it, the quoted message came first
+# and could itself span lines (`assert_eq!` puts `left`/`right` on their own).
+_PANIC_THREAD: Final = r"^thread '(?P<thread>[^']*)'(?: \(\d+\))? panicked at "
+_PANIC_NEW: Final = re.compile(rf"{_PANIC_THREAD}{_FILE}:(?P<line>\d+):(?P<col>\d+):$")
+_PANIC_OLD: Final = re.compile(rf"{_PANIC_THREAD}'(?P<msg>.*)$")
+_PANIC_OLD_END: Final = re.compile(rf"^(?P<msg>.*)', {_FILE}:(?P<line>\d+):(?P<col>\d+)$")
+# Where a panic message stops: a blank line, libtest's next section, the
+# backtrace hint, or the next panic.
+_PANIC_MSG_END: Final = re.compile(r"^(?:$|note: |stack backtrace:|---- |thread '|failures:$)")
+_PANIC_MSG_MAX: Final = 12
+# `test name ... FAILED` (default) and `name --- FAILED` (`-q`, since 1.8x).
+_TEST_FAILED: Final = re.compile(r"^(?:test (?P<a>.+?) \.\.\. |(?P<b>.+?) --- )FAILED$")
+# libtest prints each failing test's captured output under this header, so a
+# panic inside it belongs to that test even when its thread is `main` (doctests)
+# or a thread the test spawned.
+_TEST_SECTION: Final = re.compile(r"^---- (?P<name>.+) std(?:out|err) ----$")
+
+
+def _panic_code(m: re.Match[str], section: str | None) -> str | None:
+    """The failing test: the libtest section the panic is in, else its thread."""
+    if section is not None:
+        return section
+    return None if m.group("thread") == "main" else m.group("thread")
+
+
+def _panic_new(m: re.Match[str], after: list[str], section: str | None) -> Diagnostic:
+    msg: list[str] = []
+    for nxt in after[:_PANIC_MSG_MAX]:
+        if _PANIC_MSG_END.match(nxt.strip()):
+            break
+        msg.append(nxt.strip())
+    return _rust_diag(
+        m.group("file"),
+        int(m.group("line")),
+        int(m.group("col")),
+        _panic_code(m, section),
+        "; ".join(msg) or "panicked",
+    )
+
+
+def _panic_old(m: re.Match[str], after: list[str], section: str | None) -> Diagnostic | None:
+    msg: list[str] = []
+    for part in (m.group("msg"), *(s.strip() for s in after[:_PANIC_MSG_MAX])):
+        if (end := _PANIC_OLD_END.match(part)) is not None:
+            msg.append(end.group("msg"))
+            return _rust_diag(
+                end.group("file"),
+                int(end.group("line")),
+                int(end.group("col")),
+                _panic_code(m, section),
+                "; ".join(s for s in msg if s),
+            )
+        msg.append(part)
+    return None
+
+
+def _rust_panics(lines: list[str]) -> tuple[Diagnostic, ...]:
+    out: list[Diagnostic] = []
+    section: str | None = None
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if (sec := _TEST_SECTION.match(line)) is not None:
+            section = sec.group("name")
+        elif (m := _PANIC_NEW.match(line)) is not None:
+            out.append(_panic_new(m, lines[i + 1 :], section))
+        elif (m := _PANIC_OLD.match(line)) is not None and (
+            d := _panic_old(m, lines[i + 1 :], section)
+        ):
+            out.append(d)
+    return tuple(out)
+
+
+def _rust_failed_tests(lines: list[str]) -> tuple[str, ...]:
+    names = (
+        m.group("a") or m.group("b")
+        for line in lines
+        if (m := _TEST_FAILED.match(line.strip())) is not None
+    )
+    return tuple(dict.fromkeys(names))
+
+
+def _rust_test_errors(lines: list[str]) -> dict[str, str]:
+    """The `Error: ...` a test returning `Err` prints, by test name."""
+    out: dict[str, str] = {}
+    section: str | None = None
+    for raw in lines:
+        line = raw.strip()
+        if (sec := _TEST_SECTION.match(line)) is not None:
+            section = sec.group("name")
+        elif section is not None and section not in out and line.startswith("Error: "):
+            out[section] = line
+    return out
+
+
+def _rustc_compiler(lines: list[str]) -> tuple[Diagnostic, ...]:
+    out: list[Diagnostic] = []
     for i, line in enumerate(lines):
         m = _RUSTC_HEAD.match(line.strip())
         if not m:
             continue
         msg = m.group("msg").strip()
-        if msg.startswith("could not compile") or msg.startswith("aborting due to"):
+        if msg.startswith(_RUSTC_SUMMARIES) or "failed, to rerun pass" in msg:
             continue
         file = ln = col = None
         for nxt in lines[i + 1 : i + 4]:
@@ -332,7 +459,7 @@ def parse_all(text: str, *, tool: str | None = None) -> tuple[Diagnostic, ...]:
     """Run one named parser, or every parser and keep what matched.
 
     Auto-detection runs all parsers and concatenates their findings, deduplicated
-    by (file, line, column, message). Running a build that emits both rustc and
+    by (file, line, column, code, message). Running a build that emits both rustc and
     ruff output therefore yields both, which a single hand-written `grep '^error'`
     could never do.
 
@@ -347,13 +474,13 @@ def parse_all(text: str, *, tool: str | None = None) -> tuple[Diagnostic, ...]:
         if parser is None:
             raise ValueError(f"unknown tool {tool!r}; known: {', '.join(sorted(PARSERS))}")
         return parser(text)
-    seen: set[tuple[str | None, int | None, int | None, str]] = set()
+    seen: set[tuple[str | None, int | None, int | None, str | None, str]] = set()
     out: list[Diagnostic] = []
     # `ruff` and `cc` share the `file:line:col:` shape, so ordering matters: the
     # more specific parser (a lint code) is given the first chance to claim a line.
     for name in ("cargo", "tsc", "pyright", "ruff", "cc", "ocaml", "pytest", "eslint"):
         for d in PARSERS[name](text):
-            key = (d.file, d.line, d.column, d.message)
+            key = (d.file, d.line, d.column, d.code, d.message)
             if key in seen:
                 continue
             seen.add(key)

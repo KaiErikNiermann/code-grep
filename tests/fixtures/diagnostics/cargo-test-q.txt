@@ -1,0 +1,33 @@
+
+running 4 tests
+. 1/4
+tests::msg --- FAILED
+tests::err --- FAILED
+tests::eq --- FAILED
+
+failures:
+
+---- tests::msg stdout ----
+
+thread 'tests::msg' (4242) panicked at src/lib.rs:11:16:
+plain message
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::err stdout ----
+Error: "returned"
+
+---- tests::eq stdout ----
+
+thread 'tests::eq' (4242) panicked at src/lib.rs:9:15:
+assertion `left == right` failed
+  left: 2
+ right: 3
+
+
+failures:
+    tests::eq
+    tests::err
+    tests::msg
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
