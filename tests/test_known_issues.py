@@ -956,7 +956,7 @@ class TestIssue27CppHeaders:
             (
                 CPP_HEADER / "by_sibling" / "widget.h",
                 "Cpp",
-                [("WidgetKind", 3, 7)],
+                [("WidgetKind", 3, 7), ("widget_count", 9, 9)],
             ),
             # C++ words only in comments and strings: still C.
             (
@@ -1188,3 +1188,64 @@ class TestIssue31CargoTestPanics:
 
     def test_cargo_rerun_hint_is_not_a_diagnostic(self) -> None:
         assert parse_all("error: test failed, to rerun pass `--lib`\n") == ()
+
+
+# --- 29. C prototypes missing, `struct T` parameters listed as structs ------------
+C_PROTOTYPES = FIXTURES / "c_prototypes"
+# (kind, name, name_line, name_column) shared by the C and the C++ fixture: no
+# `struct point` from a parameter, the typedef or `uses`'s `enum e`/`union u`;
+# `struct opaque;` kept; `int (*handler)(int)` is not a function; `local`, a
+# prototype inside a function body, is not top-level.
+PROTOTYPES_COMMON = [
+    ("class", "point", 1, 8),
+    ("class", "opaque", 2, 8),
+    ("function", "point_dist", 5, 5),
+    ("function", "name_of", 6, 13),
+    ("function", "deep", 7, 15),
+]
+
+
+class TestIssue29CPrototypes:
+    def test_issue_repro(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        header = tmp_path / "p.h"
+        header.write_text(
+            "struct point { int x; };\n\n"
+            "int point_dist(const struct point *a, const struct point *b);\n"
+        )
+        o = _outline(header)
+        assert [(s.kind.value, s.name, s.name_line, s.name_column) for s in o.symbols] == [
+            ("class", "point", 1, 8),
+            ("function", "point_dist", 3, 5),
+        ]
+
+    def test_c_header(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(C_PROTOTYPES / "protos.h")
+        assert o.language == "C"
+        assert [(s.kind.value, s.name, s.name_line, s.name_column) for s in o.symbols] == [
+            *PROTOTYPES_COMMON,
+            ("variable", "counter", 9, 5),
+            ("function", "done", 10, 6),
+            ("function", "uses", 11, 6),
+            ("function", "inner", 12, 6),
+        ]
+
+    def test_cpp_header(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(C_PROTOTYPES / "protos.hpp")
+        assert o.language == "Cpp"
+        assert [(s.kind.value, s.name, s.name_line, s.name_column) for s in o.symbols] == [
+            *PROTOTYPES_COMMON,
+            ("function", "done", 10, 6),
+            ("function", "uses", 11, 6),
+            ("function", "inner", 12, 6),
+            ("function", "in_ns", 13, 20),
+            ("function", "ref_of", 14, 6),
+            ("class", "Fwd", 15, 7),
+        ]
+
+    def test_prototype_shows_by_name(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        sym = next(s for s in _outline(C_PROTOTYPES / "protos.h").symbols if s.name == "name_of")
+        assert sym.signature == "const char *name_of(struct point p);"

@@ -447,7 +447,42 @@ def _with_source_signatures(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...]:
     )
 
 
+# The default `c-struct`, `c-union`, `c-enum` and `cpp-struct` rules match every
+# named specifier, so `struct point` used as a parameter's, a variable's or a
+# typedef's type is listed as a struct of its own. Only a specifier with a body,
+# or one that is all of its declaration (`struct opaque;`), defines anything.
+_SPECIFIERS: Final = frozenset(
+    {"struct_specifier", "union_specifier", "enum_specifier", "class_specifier"}
+)
+_FORWARD_DECLARATION_END: Final = re.compile(rb"\s*;")
+
+
+def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[JsonValue]:
+    """`items` without type references, and with prototypes the C defaults call variables."""
+    if language not in _C_FAMILY:
+        return items
+    try:
+        source = Path(path).read_bytes()
+    except OSError:
+        return items
+    out: list[JsonValue] = []
+    for value in items:
+        item = jsonio.obj(value)
+        kind, signature = jsonio.get_str(item, "astKind"), jsonio.get_str(item, "signature")
+        if kind in _SPECIFIERS and "{" not in signature:
+            end = jsonio.get_int(jsonio.get_obj(jsonio.get_obj(item, "range"), "byteOffset"), "end")
+            if not _FORWARD_DECLARATION_END.match(source, end):
+                continue
+        elif kind == "declaration" and jsonio.get_str(item, "symbolType") == "variable":
+            name = re.escape(jsonio.get_str(item, "name"))
+            if re.search(rf"(?<!\w){name}\s*\(", signature):
+                item = {**item, "symbolType": "function"}
+        out.append(item)
+    return out
+
+
 def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
+    items = _c_family_items(path, language, items)
     symbols = tuple(_parse_symbol(jsonio.obj(i), path) for i in items)
     return Outline(
         file=path, language=language, symbols=symbols or _fallback_symbols(path, language)

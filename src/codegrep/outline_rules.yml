@@ -57,3 +57,52 @@ rule:
     has: {field: declarator, pattern: $NAME}
 name: $NAME
 isPublic: false
+---
+# The defaults have no rule for a function *declaration* (a prototype, most of a
+# header), only for a definition. A declarator that is a function's own: directly
+# a `function_declarator` named by an identifier, or one under pointer wrappers
+# (`char *f(void)`). `int (*fp)(int)` is a variable, and is left out because its
+# `function_declarator` is named by a `parenthesized_declarator`. The C default
+# `c-global-variable` claims `char *f(void);` first, as a variable; `astgrep.py`
+# re-kinds it.
+id: cg-c-prototype
+language: C
+role: item
+symbolType: function
+rule:
+  kind: declaration
+  not: {inside: {kind: compound_statement, stopBy: end}}
+  has:
+    field: declarator
+    any:
+      - kind: function_declarator
+        has: {field: declarator, kind: identifier, pattern: $NAME}
+      - kind: pointer_declarator
+        has:
+          stopBy: {kind: function_declarator}
+          kind: function_declarator
+          has: {field: declarator, kind: identifier, pattern: $NAME}
+name: $NAME
+isExported: true
+---
+# The C++ name may be qualified (`ns::f`) or an operator, so it is any declarator
+# but the parenthesised one of a function-pointer variable.
+id: cg-cpp-prototype
+language: Cpp
+role: item
+symbolType: function
+rule:
+  kind: declaration
+  not: {inside: {kind: compound_statement, stopBy: end}}
+  has:
+    field: declarator
+    any:
+      - kind: function_declarator
+        has: {field: declarator, not: {kind: parenthesized_declarator}, pattern: $NAME}
+      - any: [{kind: pointer_declarator}, {kind: reference_declarator}]
+        has:
+          stopBy: {kind: function_declarator}
+          kind: function_declarator
+          has: {field: declarator, not: {kind: parenthesized_declarator}, pattern: $NAME}
+name: $NAME
+isExported: true
