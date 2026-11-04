@@ -1,0 +1,135 @@
+"""Check `cg outline` invariants on a random sample of real files, per language.
+
+Usage: poetry run python scripts/outline_sweep.py ROOT [PER_EXT] [SEED]
+
+For every symbol, members included:
+  - its name has no newline and does not start with `(`, `{` or `[`;
+  - its name line holds the name (its last `::`/`.` part, template arguments
+    stripped) at the column given;
+  - its span contains its name line.
+For up to three top-level symbols per file, `cg show FILE@name` must succeed.
+Prints counts per extension and up to five examples per (extension, check).
+Found known issues 39-45 on a sample of local source checkouts.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from codegrep.cdecl import without_template_args
+
+EXTS = frozenset(
+    {".py", ".rs", ".ts", ".tsx", ".js", ".mjs", ".go", ".c", ".h", ".cpp", ".hpp", ".cc"}
+    | {".java", ".rb", ".lua", ".kt", ".swift", ".php", ".cs", ".sh", ".svelte", ".gd"}
+    | {".ex", ".scala", ".hs", ".reds", ".script"}
+)
+SKIP_PARTS = frozenset(
+    {"node_modules", ".git", "target", ".venv", "venv", "dist", "build", ".svelte-kit"}
+    | {"__pycache__", ".scratch"}
+)
+MAX_BYTES = 400_000
+
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    ext: str
+    check: str
+    detail: str
+
+
+def sample(root: Path, per_ext: int, seed: int) -> list[Path]:
+    by_ext: dict[str, list[Path]] = defaultdict(list)
+    for p in root.rglob("*"):
+        wanted = p.suffix in EXTS and not SKIP_PARTS & set(p.parts)
+        if wanted and p.is_file() and p.stat().st_size < MAX_BYTES:
+            by_ext[p.suffix].append(p)
+    rng = random.Random(seed)
+    return [f for fs in by_ext.values() for f in rng.sample(fs, min(per_ext, len(fs)))]
+
+
+def _walk(symbols: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for s in symbols:
+        out.append(s)
+        out += _walk(s.get("members", []))
+    return out
+
+
+def _symbol_problems(path: Path, s: dict[str, Any], lines: list[str]) -> list[Problem]:
+    name, line, col = str(s["name"]), int(s["name_line"]), int(s["name_column"])
+    where = f"{path}:{line}:{col} {s['raw_kind']} {name!r}"
+    if "\n" in name or name[:1] in "({[":
+        return [Problem(path.suffix, "bad-name", where)]
+    if name == "exports" and s["raw_kind"] == "module":
+        return []  # ast-grep's own name for an `export { ... }` clause
+    problems: list[Problem] = []
+    text = lines[line - 1] if 0 < line <= len(lines) else ""
+    bare = without_template_args(name)
+    last = bare.replace("::", "\0").replace(".", "\0").rsplit("\0", 1)[-1]
+    at = text[col - 1 :]
+    if last and not (at.startswith(last) or at.startswith(bare) or at.startswith(name)):
+        problems.append(Problem(path.suffix, "position", f"{where} | {text.strip()[:70]}"))
+    if not s["span"]["start"] <= line <= s["span"]["end"]:
+        problems.append(Problem(path.suffix, "span", f"{where} span {s['span']}"))
+    return problems
+
+
+def check(path: Path) -> list[Problem]:
+    proc = subprocess.run(
+        ["cg", "outline", "--json", str(path)], capture_output=True, text=True, check=False
+    )
+    if proc.returncode not in (0, 1):
+        return [
+            Problem(path.suffix, "error", f"{path}: exit {proc.returncode} {proc.stderr[:160]}")
+        ]
+    try:
+        records: list[dict[str, Any]] = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return [Problem(path.suffix, "no-json", f"{path}: {proc.stderr.strip()[:120]}")]
+    lines = path.read_text(errors="replace").splitlines()
+    problems = [
+        p
+        for rec in records
+        for s in _walk(rec["symbols"])
+        for p in _symbol_problems(path, s, lines)
+    ]
+    tops = [s for rec in records for s in rec["symbols"] if not s.get("is_import")][:3]
+    for s in tops:
+        name = str(s["name"])
+        if name == "exports" or name[:1] in "[{(" or " " in name:
+            continue
+        shown = subprocess.run(
+            ["cg", "show", f"{path}@{name}"], capture_output=True, text=True, check=False
+        )
+        if shown.returncode != 0:
+            detail = f"{path}@{name}: {shown.stderr.strip()[:150]}"
+            problems.append(Problem(path.suffix, "show-fails", detail))
+    return problems
+
+
+def main() -> None:
+    root = Path(sys.argv[1])
+    per_ext = int(sys.argv[2]) if len(sys.argv) > 2 else 30
+    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 7
+    files = sample(root, per_ext, seed)
+    with ThreadPoolExecutor(16) as pool:
+        problems = [p for ps in pool.map(check, files) for p in ps]
+    sys.stdout.write(f"files {len(files)} by ext {dict(Counter(f.suffix for f in files))}\n")
+    sys.stdout.write(f"problems {dict(Counter((p.ext, p.check) for p in problems))}\n")
+    shown: Counter[tuple[str, str]] = Counter()
+    for p in problems:
+        if shown[(p.ext, p.check)] < 5:
+            shown[(p.ext, p.check)] += 1
+            sys.stdout.write(f"[{p.ext} {p.check}] {p.detail}\n")
+
+
+if __name__ == "__main__":
+    main()

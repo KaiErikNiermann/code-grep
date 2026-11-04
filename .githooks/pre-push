@@ -6,10 +6,10 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 echo "[pre-push] ruff check"
-poetry run ruff check src tests
+poetry run ruff check src tests scripts
 
 echo "[pre-push] ruff format --check"
-poetry run ruff format --check src tests
+poetry run ruff format --check src tests scripts
 
 echo "[pre-push] pyright (strict)"
 poetry run pyright
