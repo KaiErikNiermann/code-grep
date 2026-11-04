@@ -751,3 +751,39 @@ Raw `ast-grep outline --json=compact p.h` (0.51.0) returns the same three `struc
 **Severity: medium.** A header outline is mostly prototypes. Here it lists none of them and, in their place, one false `struct` per struct-typed parameter, which in a real header (CPython's `Include/`, most of `libseccomp`) outnumbers the real definitions. Seen while fixing 27, on `tests/fixtures/cpp_header/plain_c/plain.h` before its prototype was dropped.
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-03.
+
+## 30. `.svelte` files cannot be outlined without `--lang`, and with `--lang typescript` the markup is silently missing
+
+Seen 2026-11-04 in a Svelte GUI crate (`crates/app-gui`), cg 0.1.0:
+
+```
+$ cg outline src/App.svelte; echo "exit=$?"
+error: cannot outline src/App.svelte: ast-grep does not recognise its language. Pass --lang to name it.
+exit=2
+$ cg outline --lang typescript src/App.svelte | head -3
+src/App.svelte TypeScript
+  54:11    const  MAX_LOG_ENTRIES
+  59:11    const  showDevPanel  [59-67]
+```
+
+With `--lang typescript` the `<script>` block's definitions come out at correct lines, but nothing says that the template and `<style>` were skipped, and the header claims the whole file is TypeScript.
+
+**Severity:** medium. Svelte is the default frontend stack in these projects, so every component falls back to `grep`/`sed`.
+
+Why it matters: the error suggests `--lang` as the fix, and the output then looks like a complete outline of the file.
+
+## 31. `cg errors` reports "No diagnostics" and exits 0 for a `cargo test` log with a failing test
+
+Seen 2026-11-04 in a Rust workspace, cg 0.1.0. The log is `cargo test -q --workspace`, which exited 101 with one failure:
+
+```
+$ printf '%s\n' 'ledger_docs_are_current --- FAILED' '' "thread 'ledger_docs_are_current' (2504122) panicked at crates/app-core/tests/embedded_ledger.rs:24:5:" 'docs/ledger.md is out of date' '' 'failures:' '    ledger_docs_are_current' 'test result: FAILED. 2 passed; 1 failed; 0 ignored' | cg errors; echo "exit=$?"
+No diagnostics
+exit=0
+```
+
+The `panicked at <file>:<line>:<col>:` line has the same location shape as a rustc diagnostic, and the message is on the next line. `--tool cargo` gives the same result.
+
+**Severity:** high. The help says `cg errors` replaces grepping build/test output, and a failing test suite then reads as clean. A caller that trusts the exit code or the "No diagnostics" line moves on with a red suite.
+
+Why it matters: Rust test failures are the most common thing piped into it after build errors, and the panic location is the one line a reader needs.
