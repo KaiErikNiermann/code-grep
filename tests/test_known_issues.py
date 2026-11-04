@@ -1245,6 +1245,9 @@ class TestIssue29CPrototypes:
             *PROTOTYPES_COMMON[:2],
             ("type", "point_t", 3, 22),
             *PROTOTYPES_COMMON[2:],
+            # Variables are listed in C++ since 43.
+            ("variable", "handler", 8, 14),
+            ("variable", "counter", 9, 5),
             ("function", "done", 10, 6),
             ("function", "uses", 11, 6),
             ("function", "inner", 12, 6),
@@ -1734,4 +1737,36 @@ class TestIssue42WinapiTypedefs:
             ("type", "t_Fn", 1, 23),
             ("type", "t_X", 2, 34),
             ("type", "myint", 3, 24),
+        ]
+
+
+# --- 43. C++ variables not outlined -----------------------------------------------
+class TestIssue43CppVariables:
+    def test_variables(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "v.cpp"
+        f.write_text(
+            "int counter;\n"
+            'static const char *names[] = {"a"};\n'
+            "namespace ns { std::vector<int> v{1, 2}; extern int ext; }\n"
+            "template <class T> constexpr bool is_x = false;\n"
+            "int f(int);\n"
+            "char *g(void);\n"
+            "int (*fp)(int) = 0;\n"
+            "void body() { int local = 1; }\n"
+            "struct S { int field; static int count; };\n"
+            "int S::count = 0;\n"
+        )
+        assert [(k, n) for k, n, _, _ in _rows(_outline(f))] == [
+            ("variable", "counter"),
+            ("variable", "names"),
+            ("variable", "v"),
+            ("variable", "ext"),
+            ("variable", "is_x"),
+            ("function", "f"),
+            ("function", "g"),
+            ("variable", "fp"),
+            ("function", "body"),
+            ("class", "S"),
+            ("variable", "S::count"),
         ]

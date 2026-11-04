@@ -86,3 +86,27 @@ rule:
   all: [{has: {field: body, any: [{kind: field_declaration_list}, {kind: enumerator_list}]}}]
 name: $NAME
 isPublic: true
+---
+# `int (*fp)(int);` is a variable the defaults miss: C's `c-global-variable` skips a
+# declarator that is a `function_declarator`. A function returning a function
+# pointer has another `function_declarator` inside the parentheses, and is left
+# to `cg-c-prototype`.
+id: cg-C_ID-function-pointer-variable
+language: C_LANGUAGE
+role: item
+symbolType: variable
+rule:
+  kind: declaration
+  not: {inside: {kind: compound_statement, stopBy: end}}
+  has:
+    field: declarator
+    any:
+      - {kind: function_declarator}
+      - {kind: init_declarator, has: {field: declarator, kind: function_declarator}}
+    has:
+      stopBy: {kind: parameter_list}
+      kind: parenthesized_declarator
+      not: {has: {stopBy: end, kind: function_declarator}}
+      has: {stopBy: end, kind: identifier, pattern: $NAME}
+name: $NAME
+isExported: true

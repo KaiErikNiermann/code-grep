@@ -688,7 +688,7 @@ def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[Js
     except OSError:
         return items
     objs = [jsonio.obj(i) for i in items]
-    hidden = _specifiers_in_variables(objs, source) if language == "C" else {}
+    hidden = _specifiers_in_variables(objs, source, _C_FAMILY[language])
     out: list[JsonValue] = []
     for n, item in enumerate(objs):
         if language == "Cpp":
@@ -747,46 +747,58 @@ def _c_item(item: JsonObject, source: bytes) -> JsonObject | None:
 
 # A struct, union or enum defined in a top-level declaration (`struct n {...} head;`).
 _DECLARED_SPECIFIERS_RULE: Final = """id: declared-specifiers
-language: c
+language: {lang}
 rule:
-  any: [{kind: struct_specifier}, {kind: union_specifier}, {kind: enum_specifier}]
-  has: {field: body, any: [{kind: field_declaration_list}, {kind: enumerator_list}]}
-  inside: {kind: declaration, inside: {kind: translation_unit}}"""
+  any: [{{kind: struct_specifier}}, {{kind: union_specifier}}, {{kind: enum_specifier}}{cpp}]
+  has: {{field: body, any: [{{kind: field_declaration_list}}, {{kind: enumerator_list}}]}}
+  inside: {{kind: declaration, inside: {{any: [{{kind: translation_unit}}, {{kind: declaration_list}}]}}}}"""
 
 
-def _specifiers_in_variables(objs: list[JsonObject], source: bytes) -> dict[int, list[JsonObject]]:
-    """Index in `objs` -> the struct items defined in that C variable's declaration.
+def _declared_specifiers_rule(lang: str) -> str:
+    # C has no `class_specifier` kind, and a rule naming one does not load.
+    cpp = ", {kind: class_specifier}" if lang == "cpp" else ""
+    return _DECLARED_SPECIFIERS_RULE.format(lang=lang, cpp=cpp)
 
-    The default `c-global-variable` item for `struct node {...} head;` hides the
-    `struct node` inside it, so each such specifier is outlined again on its own,
-    with a `;` written after it and the rest of the file blanked.
+
+def _specifiers_in_variables(
+    objs: list[JsonObject], source: bytes, lang: str
+) -> dict[int, list[JsonObject]]:
+    """Index in `objs` -> the struct items defined in that variable's declaration.
+
+    The C default `c-global-variable` item, and `cg-cpp-global-variable`'s, for
+    `struct node {...} head;` hides the `struct node` inside it, so each such
+    specifier is outlined again on its own, with a `;` written after it and the
+    rest of the file blanked.
     """
     variables = {
-        n: _byte_range(i)
+        n: (lo, hi)
         for n, i in enumerate(objs)
-        if jsonio.get_str(i, "astKind") == "declaration" and "{" in jsonio.get_str(i, "signature")
+        if jsonio.get_str(i, "astKind") == "declaration"
+        and b"{" in source[(lo := _byte_range(i)[0]) : (hi := _byte_range(i)[1])]
     }
     if not variables:
         return {}
-    found = _outline_specifiers(source, _specifier_spans(source, variables.values()))
+    found = _outline_specifiers(source, _specifier_spans(source, variables.values(), lang), lang)
     return {n: [f for f in found if a <= _byte_range(f)[0] < b] for n, (a, b) in variables.items()}
 
 
-def _specifier_spans(source: bytes, within: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+def _specifier_spans(
+    source: bytes, within: Iterable[tuple[int, int]], lang: str
+) -> list[tuple[int, int]]:
     """Byte ranges of the specifiers with a body declared at the top of `source`, in `within`."""
     ranges = list(within)
-    spans = (_byte_range(m) for m in _scan(_DECLARED_SPECIFIERS_RULE, source.decode()))
+    spans = (_byte_range(m) for m in _scan(_declared_specifiers_rule(lang), source.decode()))
     return [(lo, hi) for lo, hi in spans if any(a <= lo < b for a, b in ranges)]
 
 
-def _outline_specifiers(source: bytes, spans: list[tuple[int, int]]) -> list[JsonObject]:
+def _outline_specifiers(source: bytes, spans: list[tuple[int, int]], lang: str) -> list[JsonObject]:
     edited = bytearray(source)
     for _, hi in spans:
         if hi < len(edited) and edited[hi] != 0x0A:
             edited[hi] = ord(";")
     if not spans or (kept := _only(bytes(edited), [(lo, hi + 1) for lo, hi in spans])) is None:
         return []
-    return [jsonio.obj(i) for i in _stdin_items(kept, "c")]
+    return [jsonio.obj(i) for i in _stdin_items(kept, lang)]
 
 
 def _clean_names(item: JsonObject) -> JsonObject:

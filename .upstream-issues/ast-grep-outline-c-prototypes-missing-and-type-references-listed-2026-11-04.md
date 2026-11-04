@@ -73,3 +73,9 @@ ast-grep outline alias.hpp
 In libstdc++'s 189 `bits/` headers this leaves out 600 aliases and typedefs, most of them containers' and iterators' member types.
 
 Local patch: the typedef rules are now written once in `src/codegrep/outline_rules_c.yml` and expanded for C and C++; `cg-cpp-using-alias` and `cg-cpp-member-alias` in `src/codegrep/outline_rules.yml`; `_cpp_member` re-kinds member aliases as types.
+
+## Update 2026-11-04: C++ variables
+
+`cpp.yml` has no variable rule at all, so no namespace-scope or file-scope variable is listed (`int counter;`, `static T x = ...;`, a variable template, `int S::count = 0;`). In libstdc++'s `bits/`, 481 at the top level.
+
+Local patch: `cg-cpp-global-variable` in `src/codegrep/outline_rules.yml`, modelled on `c-global-variable` but excluding any declarator with a `function_declarator` in it and any declaration containing an `ERROR`; the function-pointer variable rule moved into `outline_rules_c.yml` for both languages; `_specifiers_in_variables` now also lifts a class defined in a C++ variable's declaration out of it.
