@@ -1375,3 +1375,47 @@ class TestDestructuredBindings:
             ("constant", "w", 2, 12),
             ("constant", "plain", 3, 7),
         ]
+
+
+# --- 34. TS type alias listed as `struct`, typed `let` as `const` -----------------
+class TestIssue34TsKinds:
+    @pytest.mark.parametrize("ext", ["ts", "tsx"])
+    def test_kinds_follow_the_declaration(
+        self, ext: str, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / f"k.{ext}"
+        f.write_text(
+            "type Rating = 'a' | 'b';\n"
+            "export type E = 1;\n"
+            "let typed: number = 1;\n"
+            "export let el: T = 2;\n"
+            "const c: number = 3;\n"
+            "let u;\n"
+            'const s = "let me", t: X = 1;\n'
+        )
+        assert _rows(_outline(f)) == [
+            ("type", "Rating", 1, 6),
+            ("type", "E", 2, 13),
+            ("variable", "typed", 3, 5),
+            ("variable", "el", 4, 12),
+            ("constant", "c", 5, 7),
+            ("variable", "u", 6, 5),
+            ("constant", "s", 7, 7),
+            ("constant", "t", 7, 21),
+        ]
+
+    def test_kind_filter_finds_a_type_alias(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        has_ast_grep: bool,
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "k.ts"
+        f.write_text("type Rating = 'a';\nclass C {}\n")
+        code, out, _ = _cg(["outline", "--kind", "type", str(f)], monkeypatch, capsys)
+        assert code == 0
+        assert "Rating" in out
+        assert " C" not in out

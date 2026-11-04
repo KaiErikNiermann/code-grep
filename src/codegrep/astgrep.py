@@ -394,7 +394,7 @@ def _svelte_outline(path: str, *, members: bool = True) -> Outline:
     items: list[JsonValue] = []
     if component.scripts and (text := _only(Path(path).read_bytes(), component.scripts)):
         items = _stdin_items(text, component.script_lang)
-        items = _with_destructured(items, text.encode(), component.script_lang)
+        items = _js_family_items(items, text.encode(), component.script_lang)
     script = tuple(_parse_symbol(jsonio.obj(i), path) for i in items)
     symbols = sorted((*script, *component.snippets), key=lambda s: (s.span.start, s.name_column))
     if not members:
@@ -412,7 +412,7 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
     if language == "Rust" and not items_mode:
         items = _with_module_bodies(path, items)
     if (js_lang := _JS_FAMILY.get(language)) and (source := _source(path)) is not None:
-        items = _with_destructured(items, source.encode(), js_lang)
+        items = _js_family_items(items, source.encode(), js_lang)
     outline = _outline_from_items(path, language, items)
     symbols = _with_source_signatures(outline.symbols) if redscript_file else outline.symbols
     # A directory outline lists no members, as ast-grep's own does for a path, but
@@ -432,30 +432,71 @@ _JS_FAMILY: Final[dict[str, str]] = {
 # declarator, `let` too, and `ts-export-const`. That hides the per-binding items
 # of the `cg-*-destructured` rules. A re-parse of the bare pattern with `let `
 # written before it, and the type and value blanked, is claimed by neither.
-_DESTRUCTURED_ITEM_KINDS: Final = frozenset({"shorthand_property_identifier_pattern", "identifier"})
 _BARE_LET: Final = b"let "
-# A destructuring keyword sits right before the pattern's outermost bracket.
-_DESTRUCTURING_KEYWORD: Final = re.compile(rb"\b(const|let|var)\s*[{\[]")
+# A declaration's keyword is at an item's own start (`export const x`, `let x`),
+# or right before a first declarator. A later declarator (`let a = 1, b`) and a
+# destructured binding are looked up in the declaration ranges, scanned once.
+_KEYWORD_AT_START: Final = re.compile(rb"(?:export\s+(?:declare\s+)?)?(const|let|var)\b")
+_KEYWORD_BEFORE: Final = re.compile(rb"(?<![\w$])(const|let|var)\s+\Z")
+_KEYWORD_LOOKBACK: Final = 32
+_VARIABLE_KINDS: Final = frozenset({"constant", "variable"})
+_DECLARATIONS_RULE: Final = (
+    "id: declarations\nlanguage: {lang}\nrule:\n"
+    "  any: [{{kind: lexical_declaration}}, {{kind: variable_declaration}}]"
+)
 
 
-def _with_destructured(items: list[JsonValue], source: bytes, js_lang: str) -> list[JsonValue]:
-    """`items` with each pattern-named item replaced by its bindings, each kinded by its keyword."""
+class _Declarations:
+    """`(start, end, keyword)` of every declaration in `source`, scanned on first use."""
+
+    def __init__(self, source: bytes, js_lang: str) -> None:
+        self._source, self._lang = source, js_lang
+        self._spans: list[tuple[int, int, bytes]] | None = None
+
+    def keyword_of(self, at: int) -> bytes:
+        if self._spans is None:
+            rule = _DECLARATIONS_RULE.format(lang=self._lang)
+            self._spans = sorted(
+                (lo, hi, self._source[lo:hi].split(None, 1)[0])
+                for m in _scan(rule, self._source.decode(errors="replace"))
+                for lo, hi in [_byte_range(m)]
+            )
+        n = bisect.bisect_right(self._spans, at, key=lambda d: d[0])
+        inner = (k for lo, hi, k in reversed(self._spans[:n]) if lo <= at < hi)
+        return next(inner, b"let")
+
+
+def _js_family_items(items: list[JsonValue], source: bytes, js_lang: str) -> list[JsonValue]:
+    """`items` with pattern-named ones split into bindings, and each kind checked.
+
+    The default `ts-type` and `ts-export-type` rules call a type alias a `struct`,
+    and `ts-top-level-const-typed` matches a typed `let` too, so a variable's kind
+    is read from its own keyword rather than from the rule that matched it.
+    """
     objs = [jsonio.obj(i) for i in items]
     split = _split_patterns(objs, source, js_lang)
-    out = [b for n, item in enumerate(objs) for b in split.get(n, [item])]
-    keywords = [(m.start(), m[1]) for m in _DESTRUCTURING_KEYWORD.finditer(source)]
-    starts = [at for at, _ in keywords]
-    return [_binding_kind(b, keywords, starts) for b in out]
+    declarations = _Declarations(source, js_lang)
+    return [
+        _js_kind(b, source, declarations)
+        for n, item in enumerate(objs)
+        for b in split.get(n, [item])
+    ]
 
 
-def _binding_kind(
-    item: JsonObject, keywords: list[tuple[int, bytes]], starts: list[int]
-) -> JsonObject:
-    if jsonio.get_str(item, "astKind") not in _DESTRUCTURED_ITEM_KINDS:
+def _js_kind(item: JsonObject, source: bytes, declarations: _Declarations) -> JsonObject:
+    kind = jsonio.get_str(item, "symbolType")
+    if kind == "struct":
+        return {**item, "symbolType": "type"}
+    if kind not in _VARIABLE_KINDS:
         return item
-    n = bisect.bisect_left(starts, _byte_range(item)[0])
-    const = n > 0 and keywords[n - 1][1] == b"const"
-    return {**item, "symbolType": "constant" if const else "variable"}
+    at = _byte_range(item)[0]
+    if (own := _KEYWORD_AT_START.match(source, at)) is not None:
+        keyword = own[1]
+    elif (before := _KEYWORD_BEFORE.search(source, max(0, at - _KEYWORD_LOOKBACK), at)) is not None:
+        keyword = before[1]
+    else:
+        keyword = declarations.keyword_of(at)
+    return {**item, "symbolType": "constant" if keyword == b"const" else "variable"}
 
 
 def _split_patterns(
@@ -708,15 +749,8 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
     rule = f"id: symbols\nlanguage: {lang}\nrule:\n  kind: {kind}"
     # By content, not path: given a path, ast-grep skips a file whose extension
     # is not its language's, such as an extensionless script outlined with --lang.
-    out = _run(
-        ["scan", "--inline-rules", rule, "--json=stream", "--color", "never", "--stdin"],
-        stdin=source,
-    )
     symbols: list[Symbol] = []
-    for raw_line in out.splitlines():
-        if not raw_line.strip():
-            continue
-        m = jsonio.obj(jsonio.loads(raw_line))
+    for m in _scan(rule, source):
         if (name := _SHELL_FN_NAME.match(jsonio.get_str(m, "text"))) is None:
             continue
         rng = jsonio.get_obj(m, "range")
@@ -743,6 +777,15 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
             )
         )
     return tuple(symbols)
+
+
+def _scan(rule: str, stdin: str) -> list[JsonObject]:
+    """The matches of an inline `ast-grep scan` rule over `stdin`."""
+    out = _run(
+        ["scan", "--inline-rules", rule, "--json=stream", "--color", "never", "--stdin"],
+        stdin=stdin,
+    )
+    return [jsonio.obj(jsonio.loads(line)) for line in out.splitlines() if line.strip()]
 
 
 def _stdin_items(text: str, lang: str) -> list[JsonValue]:

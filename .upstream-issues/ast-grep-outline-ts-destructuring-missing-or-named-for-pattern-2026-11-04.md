@@ -23,7 +23,9 @@ ast-grep outline --json=compact d.ts | python3 -c 'import json,sys; [print(i["ra
 - `cg-ts-destructured`, `cg-tsx-destructured` and `cg-js-destructured` in `src/codegrep/outline_rules.yml`: one item per top-level binding (shorthand, renamed, defaulted, nested, array, rest).
 - `_with_destructured`, `_split_patterns`, `_bare_let` and `_binding_kind` in `src/codegrep/astgrep.py`: an item named for a pattern is re-outlined from stdin with only `let <pattern>` left (type and value blanked, offsets kept), so no default rule claims it, and each binding is kinded by its own `const`/`let`/`var` keyword.
 
-Not patched: a typed `let x: T = v` is still listed as a constant.
+Update, same day: `_js_family_items` / `_js_kind` in `src/codegrep/astgrep.py` now kind every `constant`/`variable` item by its declaration's own keyword (at the item's start, right before a first declarator, or from the `lexical_declaration` range an `ast-grep scan` gives for a later declarator), so a typed `let` is a variable. They also re-kind `ts-type`/`ts-export-type` items from `struct` to `type`: those two rules call a type alias a `struct`, which upstream could fix by giving them `symbolType: typeParameter` or adding a type-alias kind.
+
+Also seen: no TypeScript or JavaScript rule matches a `var` declaration (`var v = 1;` outlines to nothing on 0.51.1), not patched here.
 
 ## Suggested fix upstream
 
