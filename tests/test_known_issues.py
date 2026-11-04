@@ -1249,3 +1249,48 @@ class TestIssue29CPrototypes:
         _need(has_ast_grep, "ast-grep")
         sym = next(s for s in _outline(C_PROTOTYPES / "protos.h").symbols if s.name == "name_of")
         assert sym.signature == "const char *name_of(struct point p);"
+
+
+# Destructuring found while fixing 30: it applies to every TypeScript/JavaScript file.
+def _rows(o: Outline) -> list[tuple[str, str, int, int]]:
+    return [(s.kind.value, s.name, s.name_line, s.name_column) for s in o.symbols]
+
+
+class TestDestructuredBindings:
+    @pytest.mark.parametrize("ext", ["ts", "tsx", "js"])
+    def test_top_level_bindings_are_listed_with_their_keyword(
+        self, ext: str, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / f"m.{ext}"
+        f.write_text(
+            "let { a, b: c, d = 2, e: { f }, ...rest } = o;\n"
+            "const [x, [y], ...zs] = g();\n"
+            "export const { ex } = o;\n"
+            "function h() { const { inner } = q(); }\n"
+            "const cb = ({ param }) => param;\n"
+        )
+        assert _rows(_outline(f)) == [
+            ("variable", "a", 1, 7),
+            ("variable", "c", 1, 13),
+            ("variable", "d", 1, 16),
+            ("variable", "f", 1, 28),
+            ("variable", "rest", 1, 36),
+            ("constant", "x", 2, 8),
+            ("constant", "y", 2, 12),
+            ("constant", "zs", 2, 19),
+            ("constant", "ex", 3, 16),
+            ("function", "h", 4, 10),
+            ("function", "cb", 5, 7),
+        ]
+
+    def test_typed_declarations_are_split_too(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "t.ts"
+        f.write_text("let { u }: P = o;\nconst { v, w }: P = o;\nconst plain: number = 1;\n")
+        assert _rows(_outline(f)) == [
+            ("variable", "u", 1, 7),
+            ("constant", "v", 2, 9),
+            ("constant", "w", 2, 12),
+            ("constant", "plain", 3, 7),
+        ]

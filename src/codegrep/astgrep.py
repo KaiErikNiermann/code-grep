@@ -9,6 +9,7 @@ model in `models.py`, and locate the identifier column that the LSP tool needs.
 
 from __future__ import annotations
 
+import bisect
 import functools
 import os
 import re
@@ -378,6 +379,8 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
         language, items = _reparse(rewritten, items_mode, language, redscript_file=redscript_file)
     if language == "Rust" and not items_mode:
         items = _with_module_bodies(path, items)
+    if (js_lang := _JS_FAMILY.get(language)) and (source := _source(path)) is not None:
+        items = _with_destructured(items, source.encode(), js_lang)
     outline = _outline_from_items(path, language, items)
     symbols = _with_source_signatures(outline.symbols) if redscript_file else outline.symbols
     # A directory outline lists no members, as ast-grep's own does for a path, but
@@ -385,6 +388,72 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
     if rewritten and items_mode:
         symbols = tuple(replace(s, members=()) for s in symbols)
     return replace(outline, symbols=symbols)
+
+
+_JS_FAMILY: Final[dict[str, str]] = {
+    "TypeScript": "typescript",
+    "Tsx": "tsx",
+    "JavaScript": "javascript",
+}
+# Two default rules claim a whole destructuring declaration, named for its
+# pattern (`{ a, b }`): `ts-top-level-const-typed`, which matches any typed
+# declarator, `let` too, and `ts-export-const`. That hides the per-binding items
+# of the `cg-*-destructured` rules. A re-parse of the bare pattern with `let `
+# written before it, and the type and value blanked, is claimed by neither.
+_DESTRUCTURED_ITEM_KINDS: Final = frozenset({"shorthand_property_identifier_pattern", "identifier"})
+_BARE_LET: Final = b"let "
+# A destructuring keyword sits right before the pattern's outermost bracket.
+_DESTRUCTURING_KEYWORD: Final = re.compile(rb"\b(const|let|var)\s*[{\[]")
+
+
+def _with_destructured(items: list[JsonValue], source: bytes, js_lang: str) -> list[JsonValue]:
+    """`items` with each pattern-named item replaced by its bindings, each kinded by its keyword."""
+    objs = [jsonio.obj(i) for i in items]
+    split = _split_patterns(objs, source, js_lang)
+    out = [b for n, item in enumerate(objs) for b in split.get(n, [item])]
+    keywords = [(m.start(), m[1]) for m in _DESTRUCTURING_KEYWORD.finditer(source)]
+    starts = [at for at, _ in keywords]
+    return [_binding_kind(b, keywords, starts) for b in out]
+
+
+def _binding_kind(
+    item: JsonObject, keywords: list[tuple[int, bytes]], starts: list[int]
+) -> JsonObject:
+    if jsonio.get_str(item, "astKind") not in _DESTRUCTURED_ITEM_KINDS:
+        return item
+    n = bisect.bisect_left(starts, _byte_range(item)[0])
+    const = n > 0 and keywords[n - 1][1] == b"const"
+    return {**item, "symbolType": "constant" if const else "variable"}
+
+
+def _split_patterns(
+    objs: list[JsonObject], source: bytes, js_lang: str
+) -> dict[int, list[JsonObject]]:
+    """Index in `objs` -> its bindings, for each item named for a destructuring pattern."""
+    keep = {n: span for n, item in enumerate(objs) if (span := _bare_let(item, source))}
+    edited = bytearray(source)
+    for lo, _ in keep.values():
+        edited[lo : lo + len(_BARE_LET)] = _BARE_LET
+    if not keep or (text := _only(bytes(edited), keep.values())) is None:
+        return {}
+    found = [jsonio.obj(f) for f in _stdin_items(text, js_lang)]
+    return {n: [f for f in found if lo <= _byte_range(f)[0] < hi] for n, (lo, hi) in keep.items()}
+
+
+def _bare_let(item: JsonObject, source: bytes) -> tuple[int, int] | None:
+    """Byte range of `let <pattern>` to re-parse, `let ` over the 4 bytes before the pattern.
+
+    None when `item` is not named for a pattern, or when those bytes cross a line,
+    which writing `let ` over would move.
+    """
+    name = jsonio.get_str(item, "name").encode()
+    if not name.startswith((b"{", b"[")):
+        return None
+    at = source.find(name, *_byte_range(item))
+    lo = at - len(_BARE_LET)
+    if at == -1 or lo < 0 or b"\n" in source[lo:at]:
+        return None
+    return lo, at + len(name)
 
 
 def _reparse(
