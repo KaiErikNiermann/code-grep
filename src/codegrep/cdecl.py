@@ -17,6 +17,7 @@ from typing import Final
 _NOISE: Final = re.compile(r"/\*.*?\*/|//[^\n]*|^[ \t]*#[^\n]*", re.DOTALL | re.MULTILINE)
 _AFTER_SCOPE: Final = re.compile(r"::\s+")
 _OPERATOR: Final = re.compile(r"(?<![\w$])operator(?![\w$])")
+_TEMPLATE_ARGS: Final = re.compile(r"<[^<>]*>")
 _OPEN: Final = frozenset("<([")
 _CLOSE: Final = frozenset(">)]")
 
@@ -53,3 +54,28 @@ def _last_token(text: str) -> str:
         elif c.isspace() and depth == 0:
             start = i + 1
     return text[start:]
+
+
+def without_template_args(name: str) -> str:
+    """`B<T>::swap` as `B::swap`, `S<A, B<C>>` as `S`.
+
+    A class template's members are defined with its arguments, and a
+    specialisation's name carries them, but the name being defined is the part
+    without them.
+    """
+    while (stripped := _TEMPLATE_ARGS.sub("", name)) != name:
+        name = stripped
+    return name
+
+
+_COMMENT: Final = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+_SPACE_INSIDE: Final = re.compile(r"(?<=<)\s+|\s+(?=[>,])|,\s*(?=>)")
+
+
+def one_line(name: str) -> str:
+    """A name that spans lines (a Rust `impl` over a multi-line generic type), on one.
+
+    Comments are dropped, whitespace runs become one space, and none is kept just
+    inside `<>` or before a comma, nor a trailing comma before `>`.
+    """
+    return _SPACE_INSIDE.sub("", " ".join(_COMMENT.sub(" ", name).split()))

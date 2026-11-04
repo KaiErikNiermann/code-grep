@@ -1677,3 +1677,19 @@ class TestIssue39ShowAnyName:
         target = parse_target(f"{f}@hello")
         assert (target.file, target.symbol) == (str(f), "hello")
         assert parse_target(f"{f}:1").line == 1
+
+
+# --- 40. An empty or non-UTF-8 file "does not recognise its language" -------------
+class TestIssue40EmptyAndLatin1:
+    @pytest.mark.parametrize("ext", ["py", "cpp", "ts"])
+    def test_empty_file(self, ext: str, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / f"e.{ext}"
+        f.write_text("")
+        assert _outline(f).symbols == ()
+
+    def test_latin1_file(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "l.py"
+        f.write_bytes(b"# -*- coding: iso-8859-1 -*-\ns = 'v\xe9rit\xe9'\ndef f():\n    pass\n")
+        assert _rows(_outline(f)) == [("variable", "s", 2, 1), ("function", "f", 3, 5)]

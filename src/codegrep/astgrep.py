@@ -801,8 +801,15 @@ def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Out
 
 
 def _outline_by_content(path: str, lang: str | None) -> Outline:
-    """Outline a file ast-grep skipped, in the language its `#!` line names."""
-    if (guessed := lang or _shebang_language(path)) is None or (source := _source(path)) is None:
+    """Outline a file ast-grep skipped, in the language its `#!` line or its name says.
+
+    ast-grep skips a file whose extension does not tell it the language, and also
+    an empty file whose extension does; read from stdin, either is outlined.
+    """
+    guessed = lang or _shebang_language(path) or language_for(Path(path))
+    # ast-grep also skips a file that is not UTF-8 (a Latin-1 test module); read
+    # with replacement characters, as `_lines` reads it, its lines still match.
+    if guessed is None or (source := _source(path) or _source_replacing(path)) is None:
         raise UnparseableFileError(
             f"cannot outline {path}: ast-grep does not recognise its language. "
             "Pass --lang to name it."
@@ -899,6 +906,13 @@ def _shebang_language(file: str) -> str | None:
     if not words:
         return None
     return _SHEBANG_LANG.get(re.sub(r"[\d.]+$", "", Path(words[0]).name))
+
+
+def _source_replacing(file: str) -> str | None:
+    try:
+        return Path(file).read_bytes().decode(errors="replace")
+    except OSError:
+        return None
 
 
 def _source(file: str) -> str | None:
