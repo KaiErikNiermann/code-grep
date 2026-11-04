@@ -15,13 +15,13 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from itertools import chain
 from pathlib import Path
 from typing import Final
 
-from codegrep import gdscript, jsonio, redscript, ripgrep, svelte
+from codegrep import cdecl, gdscript, jsonio, redscript, ripgrep, svelte
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
@@ -273,13 +273,13 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
     """
     if not name:
         return span.start, node_col_0 + 1
-    pattern = re.compile(r"(?<![\w$\"'`])" + re.escape(name) + r"(?![\w$\"'`])")
-    matches = (
-        (line_1, m)
-        for line_1, text in enumerate(_lines(file)[span.start - 1 : span.end], span.start)
-        for m in pattern.finditer(text)
-    )
-    if (first := next(matches, None)) is None:
+    matches = _name_matches(file, span, name)
+    if (first := next(matches, None)) is None and "::" in name:
+        # A qualified name rejoined from several lines is not in the source as
+        # written; its last part, the name being defined, is.
+        matches = _name_matches(file, span, name.rsplit("::", 1)[1])
+        first = next(matches, None)
+    if first is None:
         return span.start, node_col_0 + 1
     for line_1, m in chain([first], matches):
         if line_1 > first[0] + 1:
@@ -287,6 +287,16 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
         if _DEFINES_NAME.match(m.string, m.end()):
             return line_1, m.start() + 1
     return first[0], first[1].start() + 1
+
+
+def _name_matches(file: str, span: Span, name: str) -> Iterator[tuple[int, re.Match[str]]]:
+    """Each whole-identifier occurrence of `name` within `span`, outside quotes."""
+    pattern = re.compile(r"(?<![\w$\"'`])" + re.escape(name) + r"(?![\w$\"'`])")
+    return (
+        (line_1, m)
+        for line_1, text in enumerate(_lines(file)[span.start - 1 : span.end], span.start)
+        for m in pattern.finditer(text)
+    )
 
 
 def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
@@ -618,7 +628,7 @@ def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[Js
     out: list[JsonValue] = []
     for n, item in enumerate(objs):
         if (fixed := _c_item(item, source)) is not None:
-            out.extend((*hidden.get(n, ()), fixed))
+            out.extend(_clean_names(i) for i in (*hidden.get(n, ()), fixed))
     return out
 
 
@@ -678,6 +688,19 @@ def _outline_specifiers(source: bytes, spans: list[tuple[int, int]]) -> list[Jso
     if not spans or (kept := _only(bytes(edited), [(lo, hi + 1) for lo, hi in spans])) is None:
         return []
     return [jsonio.obj(i) for i in _stdin_items(kept, "c")]
+
+
+def _clean_names(item: JsonObject) -> JsonObject:
+    """`item` and its members with each declarator name cleaned by `cdecl`."""
+    name = jsonio.get_str(item, "name")
+    members = jsonio.get_array(item, "members")
+    if not cdecl.needs_cleaning(name) and not members:
+        return item
+    return {
+        **item,
+        "name": cdecl.declarator_name(name) if cdecl.needs_cleaning(name) else name,
+        "members": [_clean_names(jsonio.obj(m)) for m in members],
+    }
 
 
 def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:

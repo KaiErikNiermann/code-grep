@@ -108,10 +108,20 @@ def _out_of_line(flat: tuple[Symbol, ...], member: Symbol) -> Symbol | None:
             s
             for qual in (f"{parent}::{member.name}" for parent in parents)
             for s in flat
-            if s.name == qual or s.name.endswith(f"::{qual}")
+            if (name := _without_template_args(s.name)) == qual or name.endswith(f"::{qual}")
         ),
         None,
     )
+
+
+_TEMPLATE_ARGS: Final = re.compile(r"<[^<>]*>")
+
+
+def _without_template_args(name: str) -> str:
+    """`B<T>::swap` as `B::swap`: a class template's members are defined with its arguments."""
+    while (stripped := _TEMPLATE_ARGS.sub("", name)) != name:
+        name = stripped
+    return name
 
 
 def _find_symbol(outline: Outline, name: str) -> Symbol | None:

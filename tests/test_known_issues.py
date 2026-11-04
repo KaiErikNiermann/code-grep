@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep, redscript, search
+from codegrep import astgrep, cdecl, redscript, search
 from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Hit, Outline
@@ -1379,6 +1379,59 @@ class TestDestructuredBindings:
             ("constant", "w", 2, 12),
             ("constant", "plain", 3, 7),
         ]
+
+
+# --- 32. C++ names with a newline, or a macro-shifted type, in them ---------------
+C_NAMES = FIXTURES / "c_names"
+
+
+class TestIssue32CppNames:
+    def test_issue_repro(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        assert _rows(_outline(C_NAMES / "names.hpp")) == [
+            ("class", "basic_string", 1, 27),
+            ("function", "basic_string<T>::swap", 5, 3),
+            ("function", "minmax", 9, 3),
+        ]
+
+    def test_operators_keep_their_words_and_scope(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        assert _rows(_outline(C_NAMES / "ops.cpp")) == [
+            ("class", "A", 1, 8),
+            ("function", "A::operator new", 3, 3),
+            ("function", "A::operator<", 4, 6),
+            ("function", "operator<<", 6, 1),
+        ]
+
+    @pytest.mark.parametrize(
+        ("raw", "name"),
+        [
+            (
+                "basic_string<_CharT, _Traits, _Alloc>::\n    _M_erase",
+                "basic_string<_CharT, _Traits, _Alloc>::_M_erase",
+            ),
+            ("pair<_FIter, _FIter>\n    equal_range", "equal_range"),
+            ("_GLIBCXX17_CONSTEXPR\n      move_iterator", "move_iterator"),
+            ("void\n      ::_txnal_cow_string_D1", "::_txnal_cow_string_D1"),
+            ("move_iterator<_Iterator>\n    operator+", "operator+"),
+            ("X::\n  #ifdef FEATURE // C++ >= 23\n  resize", "X::resize"),
+            ("__rebind<_Tp, _Up,\n\t\t__void_t<int>>", "__rebind<_Tp, _Up, __void_t<int>>"),
+            ("A::operator delete[]", "A::operator delete[]"),
+        ],
+    )
+    def test_declarator_name(self, raw: str, name: str) -> None:
+        assert cdecl.declarator_name(raw) == name
+
+    def test_show_finds_a_template_member_defined_out_of_line(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        has_ast_grep: bool,
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{C_NAMES / 'names.hpp'}@swap"], monkeypatch, capsys)
+        assert code == 0
+        assert "swap(basic_string& s) {}" in out
 
 
 # --- 33. C typedefs, function-pointer variables, structs inside a variable ------
