@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep, cdecl, redscript, search
+from codegrep import astgrep, cachefile, cdecl, compix, redscript, search
 from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Hit, Outline
@@ -1827,3 +1827,151 @@ class TestIssue44RegionMacros:
         assert [m.name for m in cls.members] == ["x"]
         # `class tagged {...} TAG;` declares a variable too, which must not hide the class.
         assert (tagged.name, var.kind.value, var.name) == ("tagged", "variable", "TAG")
+
+
+# --- 48. compix (`.cx`) is read through a custom ast-grep language --------------------------
+
+CX_SAMPLE = FIXTURES / "compix" / "sample.cx"
+
+
+@pytest.fixture
+def has_compix() -> bool:
+    return compix.unavailable_reason() is None
+
+
+class TestIssue48Compix:
+    def test_outline_lists_definitions_and_top_level_bindings(
+        self, has_ast_grep: bool, has_compix: bool
+    ) -> None:
+        _need(has_ast_grep and has_compix, "ast-grep with the compix grammar")
+        o = _outline(CX_SAMPLE)
+        assert o.language == "compix"
+        assert [(s.name, s.raw_kind) for s in o.symbols] == [
+            ("LIMIT", "constant"),
+            ("counter", "variable"),
+            ("name", "variable"),
+            ("add", "function"),
+            ("greet", "function"),
+            ("loop", "function"),
+        ]
+        # A `let` inside a block is a local, not a definition.
+        assert "local" not in _names(o)
+
+    def test_spans_and_positions_point_at_names(self, has_ast_grep: bool, has_compix: bool) -> None:
+        _need(has_ast_grep and has_compix, "ast-grep with the compix grammar")
+        lines = CX_SAMPLE.read_text().splitlines()
+        by_name = {s.name: s for s in _outline(CX_SAMPLE).symbols}
+        assert (by_name["greet"].span.start, by_name["greet"].span.end) == (12, 22)
+        for sym in by_name.values():
+            assert lines[sym.position.line - 1][sym.position.character - 1 :].startswith(sym.name)
+
+    def test_directory_outline_includes_cx_files(
+        self, has_ast_grep: bool, has_compix: bool
+    ) -> None:
+        _need(has_ast_grep and has_compix, "ast-grep with the compix grammar")
+        (o,) = astgrep.outline((str(CX_SAMPLE.parent),))
+        assert o.language == "compix"
+        assert {"add", "greet", "loop"} <= set(_names(o))
+
+    def test_show_by_name_and_by_line(
+        self,
+        has_ast_grep: bool,
+        has_compix: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep and has_compix, "ast-grep with the compix grammar")
+        code, out, _ = _cg(["show", f"{CX_SAMPLE}@add"], monkeypatch, capsys)
+        assert code == 0
+        assert ":8-10" in out.splitlines()[0]
+        code, out, _ = _cg(["show", f"{CX_SAMPLE}:18"], monkeypatch, capsys)
+        assert code == 0
+        assert ":12-22" in out.splitlines()[0]
+        assert out.splitlines()[-1].startswith("22|")
+
+    def test_find_names_the_enclosing_definition(
+        self,
+        has_ast_grep: bool,
+        has_compix: bool,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep and has_compix and has_rg, "ast-grep with the compix grammar, ripgrep")
+        code, out, _ = _cg(["find", "-w", "counter", str(CX_SAMPLE)], monkeypatch, capsys)
+        assert code == 0
+        assert "fn greet" in out
+        assert "2 match(es)" in out
+
+    def test_find_lang_compix_globs_cx_files(self) -> None:
+        assert search._LANG_GLOBS["compix"] == ("*.cx",)  # pyright: ignore[reportPrivateUsage]
+
+    def test_ast_matches_calls_by_shape(
+        self,
+        has_ast_grep: bool,
+        has_compix: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep and has_compix, "ast-grep with the compix grammar")
+        code, out, _ = _cg(["ast", "push($$$)", str(CX_SAMPLE)], monkeypatch, capsys)
+        assert code == 0
+        assert "push(seen, f)" in out
+        assert "fn loop" in out
+
+    def test_lang_names_an_unmapped_file(
+        self, tmp_path: Path, has_ast_grep: bool, has_compix: bool
+    ) -> None:
+        _need(has_ast_grep and has_compix, "ast-grep with the compix grammar")
+        f = tmp_path / "prog.txt"
+        f.write_text(CX_SAMPLE.read_text())
+        assert _outline(f, lang="compix").language == "compix"
+
+    def test_without_the_grammar_other_languages_still_work_and_compix_says_why(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        monkeypatch.setattr(compix, "unavailable_reason", lambda: "no C compiler")
+        astgrep._outline_args.cache_clear()  # pyright: ignore[reportPrivateUsage]
+        try:
+            assert compix.config().flags == ()
+            assert compix.outline_rules() == ()
+            py = tmp_path / "a.py"
+            py.write_text("def f():\n    pass\n")
+            assert _names(_outline(py)) == ["f"]
+            with pytest.raises(astgrep.UnsupportedLanguageError, match="no C compiler"):
+                _outline(CX_SAMPLE)
+        finally:
+            astgrep._outline_args.cache_clear()  # pyright: ignore[reportPrivateUsage]
+
+
+class TestCachedFile:
+    def test_content_names_the_file_and_it_is_written_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        calls: list[Path] = []
+
+        def write(path: Path) -> None:
+            calls.append(path)
+            path.write_text("body")
+
+        first = cachefile.cached_file("x", ".txt", cachefile.text_digest("one"), write)
+        again = cachefile.cached_file("x", ".txt", cachefile.text_digest("one"), write)
+        other = cachefile.cached_file("x", ".txt", cachefile.text_digest("two"), write)
+        assert first == again != other
+        assert first.read_text() == "body"
+        assert len(calls) == 2
+        assert sorted(p.name for p in first.parent.iterdir()) == sorted([first.name, other.name])
+
+    def test_a_failing_writer_leaves_nothing_behind(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+        def write(path: Path) -> None:
+            raise OSError("disk full")
+
+        with pytest.raises(OSError, match="disk full"):
+            cachefile.cached_file("x", ".txt", cachefile.text_digest("one"), write)
+        assert list(cachefile.cache_dir().iterdir()) == []

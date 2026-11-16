@@ -15,7 +15,7 @@ A plain `pipx install .` copies the package, and the global `cg` then silently
 keeps running whatever was current at install time. `cg --version` prints the
 directory the running code was loaded from, so a stale copy shows up there.
 
-Requires `ast-grep` and `ripgrep` on PATH.
+Requires `ast-grep` and `ripgrep` on PATH. compix (`.cx`) is read through a grammar that cg vendors and compiles with `cc` into `~/.cache/codegrep/` on first use, which needs ast-grep 0.51 or later and a C compiler; without one, every other language still works.
 
 ## The five commands
 

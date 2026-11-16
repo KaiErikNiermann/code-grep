@@ -11,19 +11,18 @@ from __future__ import annotations
 
 import bisect
 import functools
-import hashlib
 import os
 import re
 import shutil
 import subprocess
-import tempfile
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple
 
-from codegrep import cdecl, gdscript, jsonio, redscript, ripgrep, svelte
+from codegrep import cdecl, compix, gdscript, jsonio, redscript, ripgrep, svelte
+from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
@@ -98,6 +97,8 @@ _EXT_LANG: Final[dict[str, str]] = {
     ".css": "css",
     ".sh": "bash",
     ".bash": "bash",
+    # ast-grep has no compix grammar; `compix` builds and loads one (customLanguages).
+    ".cx": compix.LANG,
     ".yaml": "yaml",
     ".yml": "yaml",
     ".json": "json",
@@ -116,9 +117,6 @@ UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml", gdscript.LANG, svelte.L
 # and search work, structure does not. Reported so a caller can explain an
 # empty outline rather than implying the file has no definitions.
 NO_OUTLINE_RULES: Final[frozenset[str]] = frozenset({"haskell"})
-
-# Extensions ast-grep does not know, mapped to a language; the file says why it is needed.
-_SG_CONFIG: Final = Path(__file__).with_name("sgconfig.yml")
 
 # Extra outline rules added on top of ast-grep's defaults; the files say what they fix.
 _OUTLINE_RULES: Final = Path(__file__).with_name("outline_rules.yml")
@@ -147,24 +145,18 @@ _RULE_TEMPLATES: Final = (
 
 @functools.cache
 def _outline_args() -> tuple[str, ...]:
+    rules = (_OUTLINE_RULES, _expanded_rule_templates(), *compix.outline_rules())
     return (
         "outline",
         "--json=compact",
         "--color",
         "never",
-        "--outline-rules",
-        str(_OUTLINE_RULES),
-        "--outline-rules",
-        str(_expanded_rule_templates()),
+        *(arg for rule in rules for arg in ("--outline-rules", str(rule))),
     )
 
 
 def _expanded_rule_templates() -> Path:
-    """Every `_RULE_TEMPLATES` file with a copy of each rule per language, in the user cache.
-
-    Named by a hash of its content, so an edited template gets a new file, and
-    written to a temporary name first, so a concurrent run never reads half of one.
-    """
+    """Every `_RULE_TEMPLATES` file with a copy of each rule per language, in the user cache."""
     text = "\n---\n".join(
         t.file.read_text()
         .replace(f"{t.prefix}_ID", short)
@@ -172,15 +164,7 @@ def _expanded_rule_templates() -> Path:
         for t in _RULE_TEMPLATES
         for short, language in t.languages
     )
-    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "codegrep"
-    target = cache / f"outline_rules-{digest}.yml"
-    if not target.is_file():
-        cache.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", dir=cache, suffix=".tmp", delete=False) as fh:
-            fh.write(text)
-        Path(fh.name).replace(target)
-    return target
+    return cached_text("outline_rules", ".yml", text)
 
 
 # Statement-like macros that C extension code writes bare, with no trailing `;`.
@@ -304,6 +288,8 @@ def language_for(path: Path) -> str | None:
 
 
 def _check_language(lang: str | None) -> None:
+    if lang == compix.LANG and (reason := compix.unavailable_reason()):
+        raise UnsupportedLanguageError(f"cannot read compix: {reason}")
     if lang is not None and lang in UNSUPPORTED:
         raise UnsupportedLanguageError(
             f"ast-grep has no {lang} grammar, so structural search is unavailable for it. "
@@ -312,8 +298,9 @@ def _check_language(lang: str | None) -> None:
 
 
 def _run(args: list[str], *, stdin: str | None = None) -> str:
+    sg = compix.config()
     proc = subprocess.run(
-        [binary(), args[0], "--config", str(_SG_CONFIG), *args[1:]],
+        [binary(), args[0], "--config", str(sg.path), *sg.flags, *args[1:]],
         input=stdin,
         capture_output=True,
         text=True,
@@ -916,6 +903,7 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
     guessed = lang or _shebang_language(path) or language_for(Path(path))
     # ast-grep also skips a file that is not UTF-8 (a Latin-1 test module); read
     # with replacement characters, as `_lines` reads it, its lines still match.
+    _check_language(guessed)
     if guessed is None or (source := _source(path) or _source_replacing(path)) is None:
         raise UnparseableFileError(
             f"cannot outline {path}: ast-grep does not recognise its language. "

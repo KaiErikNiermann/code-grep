@@ -1,0 +1,31 @@
+# Sample compix program for the outline, show, find and ast tests.
+use 'lib.cx'
+
+const LIMIT = 3
+var counter = 0
+let name = "world"
+
+fn add(a, b) {
+  return a + b
+}
+
+proc greet(who, @rest) {
+  let local = "inner"
+  if (len(who) > LIMIT) {
+    print "hello $who" @rest
+  } else {
+    print """
+      short: $[add(1, 2)]
+      """
+  }
+  counter = counter + 1
+}
+
+proc loop() {
+  for f in *.c {
+    push(seen, f)
+  }
+  sh 'echo done'
+}
+
+greet $name

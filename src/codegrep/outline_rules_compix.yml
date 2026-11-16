@@ -1,0 +1,40 @@
+# Outline rules for compix (`.cx`), passed with `--outline-rules` only when the
+# compix grammar is loaded (see compix.py): ast-grep rejects a rule that names a
+# language it has not loaded.
+#
+# A `fn` or `proc` is a function. A top-level `const` is a constant and a
+# top-level `let` or `var` a variable; the ones inside a block are locals and
+# stay out. `use` and `sh '...'` define nothing.
+id: cg-compix-function
+language: compix
+role: item
+symbolType: function
+rule:
+  kind: function_definition
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isExported: true
+---
+id: cg-compix-constant
+language: compix
+role: item
+symbolType: constant
+rule:
+  kind: let_statement
+  regex: '^const\b'
+  inside: {kind: source_file}
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isExported: true
+---
+id: cg-compix-variable
+language: compix
+role: item
+symbolType: variable
+rule:
+  kind: let_statement
+  regex: '^(let|var)\b'
+  inside: {kind: source_file}
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isExported: true
