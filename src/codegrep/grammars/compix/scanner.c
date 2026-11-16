@@ -17,6 +17,7 @@ enum TokenType {
     TRAW_OPEN,
     TRAW_CONTENT,
     TRAW_CLOSE,
+    CHAIN_DOT,
 };
 
 void *tree_sitter_compix_external_scanner_create(void) { return NULL; }
@@ -115,6 +116,13 @@ static bool word_ahead(TSLexer *l, const char *w) {
     return !is_alnum(l->lookahead);
 }
 
+// After a `.` (already marked as the token end): an identifier glued to `(`.
+static bool name_and_paren(TSLexer *l) {
+    if (!(is_alnum(l->lookahead) && !(l->lookahead >= '0' && l->lookahead <= '9'))) return false;
+    while (is_alnum(l->lookahead)) advance(l);
+    return l->lookahead == '(';
+}
+
 // After a newline: is the next code line one that starts with else or elif
 // (the real parser skips newlines before them)?
 static bool else_follows(TSLexer *l) {
@@ -172,7 +180,23 @@ bool tree_sitter_compix_external_scanner_scan(void *payload, TSLexer *l,
         return true;
     }
 
+    // Inside brackets a newline is whitespace, so a chain may continue on the next line.
+    if (valid[CHAIN_DOT] && !valid[TERMINATOR]) {
+        while (is_blank(l->lookahead) || l->lookahead == '\n') skip(l);
+    }
     while (is_blank(l->lookahead)) skip(l);
+
+    // A `.name(` that continues a method chain, first on its line or inside brackets
+    // (where the newline was already skipped). The token is zero-width: the dot follows.
+    if (valid[CHAIN_DOT] && l->lookahead == '.') {
+        l->mark_end(l);
+        advance(l);
+        if (name_and_paren(l)) {
+            l->result_symbol = CHAIN_DOT;
+            return true;
+        }
+        return false;
+    }
 
     if (valid[TDQ_OPEN] && l->lookahead == '"') {
         if (scan_triple_open(l, '"', TDQ_OPEN)) return true;
@@ -198,7 +222,17 @@ bool tree_sitter_compix_external_scanner_scan(void *payload, TSLexer *l,
         if (l->lookahead == '\r') advance(l);
         if (l->lookahead != '\n') return false;
         advance(l);
+        while (is_blank(l->lookahead)) advance(l);
+        // The token ends after the indentation, whichever of the two it turns out to be.
         l->mark_end(l);
+        // The next line starts with `.name(`: the expression goes on.
+        if (valid[CHAIN_DOT] && l->lookahead == '.') {
+            advance(l);
+            if (name_and_paren(l)) {
+                l->result_symbol = CHAIN_DOT;
+                return true;
+            }
+        }
         if (else_follows(l)) return false;
         l->result_symbol = TERMINATOR;
         return true;
