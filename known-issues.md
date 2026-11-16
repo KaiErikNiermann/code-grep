@@ -1009,3 +1009,16 @@ Line 37 is `EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet4f plog<Pa
 **Severity:** low. Seen once in the sweep's sample; it is tree-sitter error recovery around macros it cannot expand.
 
 Why it matters: the functions in that range are missing, and the one listed has a junk name.
+
+## ~~48. compix (`.cx`) files cannot be outlined, shown, searched structurally or annotated~~
+
+**Fixed** in `e0f501d`. Asked for 2026-11-16 after `cg show stage1/expr.cx@parse_call` failed in the compix repository:
+
+```
+$ cg show stage1/expr.cx@parse_call
+error: no parseable structure in stage1/expr.cx. If ast-grep does not know its extension, pass --lang to name the language.
+```
+
+compix is a shell-like language that compiles to POSIX sh; ast-grep has no grammar for it. `src/codegrep/compix.py` now carries the generated parser of `tree-sitter-compix` (`src/codegrep/grammars/compix/`, with its commit in `PROVENANCE.md`), compiles it with `cc` into `~/.cache/codegrep/` on first use and hands it to ast-grep through a generated `sgconfig.yml` `customLanguages` entry, with `--custom-languages allow` (ast-grep 0.51 ignores native libraries otherwise). `outline_rules_compix.yml` lists `fn` and `proc` as functions and top-level `const` as constants, `let` and `var` as variables. `cg outline`, `cg show FILE@name`, `cg show FILE:LINE`, `cg find` (enclosing symbol) and `cg ast` work on `.cx`; `cg find --lang compix` globs `*.cx`. Without a C compiler the other languages are unaffected and compix reports why it cannot be read. Limits: `use` and `sh '...'` are not listed (ast-grep's outline rules accept no import symbol type, see `.upstream-issues/ast-grep-outline-rules-for-ignored-custom-language-fail-opaquely-2026-11-16.md`), a `.cx` file in a directory outline is skipped silently when the grammar cannot be built, and a pattern for `cg ast` must itself parse as compix (`$A` metavariables are written with `_` as the expando character, which is a valid identifier).
+
+**Severity:** medium for the compix repository, whose compiler is 4,000 lines of `.cx`.
