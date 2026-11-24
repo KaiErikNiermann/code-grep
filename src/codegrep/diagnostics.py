@@ -499,6 +499,10 @@ def parse_xenon(text: str) -> tuple[Diagnostic, ...]:
     )
 
 
+# Also the order auto-detection runs them in: `ruff` and `cc` share the
+# `file:line:col:` shape, so the more specific parser (a lint code) is given the
+# first chance to claim a line. One table, so a parser added here is auto-detected
+# too (xenon, issue 50, had to be added to a second list as well).
 PARSERS: Final[dict[str, Parser]] = {
     "cargo": parse_rustc,
     "tsc": parse_tsc,
@@ -533,10 +537,8 @@ def parse_all(text: str, *, tool: str | None = None) -> tuple[Diagnostic, ...]:
         return parser(text)
     seen: set[tuple[str | None, int | None, int | None, str | None, str]] = set()
     out: list[Diagnostic] = []
-    # `ruff` and `cc` share the `file:line:col:` shape, so ordering matters: the
-    # more specific parser (a lint code) is given the first chance to claim a line.
-    for name in ("cargo", "tsc", "pyright", "ruff", "cc", "ocaml", "pytest", "eslint", "xenon"):
-        for d in PARSERS[name](text):
+    for parser in PARSERS.values():
+        for d in parser(text):
             key = (d.file, d.line, d.column, d.code, d.message)
             if key in seen:
                 continue
