@@ -228,3 +228,25 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
   symbol is likely a local variable, which is not a top-level definition. Use
   `cg find` instead.
 - **Never invoke ast-grep as `sg`** — on Arch `/usr/bin/sg` is shadow-utils.
+
+## Reporting a `cg` problem
+
+Every bug, surprise, rough edge or missing capability hit while using `cg` is
+filed, in the same turn, as a **new task on code-grep's Backlog.md board with
+the `bug` label**, not as an entry in `known-issues.md`. That file is now the
+historical record of issues 1-52 only; add nothing new to it.
+
+```bash
+cd code-grep && backlog task create \
+  "cg show F@name returns the prototype, not the definition" \
+  --type bug -l bug --priority Medium \
+  -d "What was observed, with a copy-pasteable repro (command, output, exit code), the cg version and the file it was seen on. Severity and why it matters." \
+  --ac "the repro gives the right result" --ac "a regression test covers it" --plain
+```
+
+The description is rendered Markdown: one paragraph per line, not
+hard-wrapped. Search the board first (`backlog search "<words>" --plain`) and
+extend a task that already covers the problem instead of filing a second one.
+When the fix lands, set the task Done with a final summary naming the commit.
+Falling back to `grep`/`sed` because `cg` misbehaved is fine, but only after
+the task is filed.
