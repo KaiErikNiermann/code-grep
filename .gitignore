@@ -9,3 +9,9 @@ dist/
 .remember/
 .scratch/
 LOG.md
+
+# Backlog.md board: local planning, not shared
+/backlog/
+
+# Project notes for Claude Code sessions, local like the board they describe
+CLAUDE.md
