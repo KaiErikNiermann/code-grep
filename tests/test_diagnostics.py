@@ -17,6 +17,7 @@ from codegrep.diagnostics import (
     parse_ruff,
     parse_rustc,
     parse_tsc,
+    parse_xenon,
 )
 from codegrep.models import Severity
 
@@ -151,6 +152,31 @@ class TestOthers:
         assert (diags[0].file, diags[0].line) == ("src/auxl.ml", 120)
         assert diags[0].severity is Severity.ERROR
         assert diags[1].severity is Severity.WARNING
+
+    def test_xenon_every_infraction_form(self) -> None:
+        # Message formats from xenon 0.9.3, `xenon/core.py` `find_infractions`,
+        # as `logging` prints them (known issue 50).
+        diags = parse_xenon(
+            'ERROR:xenon:block "src/codegrep/paths.py:23 check_paths" has a rank of B\n'
+            'ERROR:xenon:src/a.py:9 "K.m" block has a rank of D\n'
+            "ERROR:xenon:module 'src/b.py' has a rank of C\n"
+            "ERROR:xenon:'src/c.py' module has a rank of C\n"
+            "ERROR:xenon:average complexity is ranked B\n"
+            "WARNING:xenon:cannot parse src/d.py: invalid syntax\n"
+        )
+        assert [(d.file, d.line, d.code) for d in diags] == [
+            ("src/codegrep/paths.py", 23, "rank-B"),
+            ("src/a.py", 9, "rank-D"),
+            ("src/b.py", None, "rank-C"),
+            ("src/c.py", None, "rank-C"),
+            (None, None, None),
+        ]
+        assert "check_paths" in diags[0].message
+        assert all(d.severity is Severity.ERROR for d in diags)
+
+    def test_xenon_is_auto_detected(self) -> None:
+        (d,) = parse_all('ERROR:xenon:block "src/x.py:7 f" has a rank of C\n')
+        assert (d.tool, d.file, d.line) == ("xenon", "src/x.py", 7)
 
     def test_pytest(self) -> None:
         (d,) = parse_pytest("FAILED tests/test_x.py::test_y - AssertionError: assert 1 == 2\n")

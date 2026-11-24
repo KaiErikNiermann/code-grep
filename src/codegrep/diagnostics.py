@@ -443,6 +443,64 @@ def parse_eslint(text: str) -> tuple[Diagnostic, ...]:
     return tuple(out)
 
 
+# --- xenon (radon complexity gate) -------------------------------------------
+# Logged through `logging`, so each line is `ERROR:xenon:<message>`. A block is
+# `block "FILE:LINE NAME" has a rank of C`, or with `--paths-in-front`
+# `FILE:LINE "NAME" block has a rank of C`; a module is `module 'FILE' has a
+# rank of B` (or `'FILE' module ...`); averages name no file. Formats from
+# xenon 0.9.3, `xenon/core.py` `find_infractions`.
+_XENON: Final = re.compile(r"^ERROR:xenon:(?P<msg>.*)$")
+_XENON_BLOCK: Final = re.compile(
+    r'^(?:block "(?P<file>[^"]+?):(?P<line>\d+) (?P<name>[^"]*)"'
+    r'|(?P<file2>.+?):(?P<line2>\d+) "(?P<name2>[^"]*)" block) has a rank of (?P<rank>[A-F])$'
+)
+_XENON_MODULE: Final = re.compile(
+    r"^(?:module '(?P<file>[^']+)'|'(?P<file2>[^']+)' module) has a rank of (?P<rank>[A-F])$"
+)
+
+
+def _xenon_diag(msg: str) -> Diagnostic:
+    if (b := _XENON_BLOCK.match(msg)) is not None:
+        file, line = b.group("file") or b.group("file2"), b.group("line") or b.group("line2")
+        name = b.group("name") if b.group("file") else b.group("name2")
+        return Diagnostic(
+            tool="xenon",
+            severity=Severity.ERROR,
+            file=file,
+            line=int(line),
+            column=None,
+            code=f"rank-{b.group('rank')}",
+            message=f"{name} has a cyclomatic complexity rank of {b.group('rank')}",
+        )
+    if (m := _XENON_MODULE.match(msg)) is not None:
+        return Diagnostic(
+            tool="xenon",
+            severity=Severity.ERROR,
+            file=m.group("file") or m.group("file2"),
+            line=None,
+            column=None,
+            code=f"rank-{m.group('rank')}",
+            message=f"module has an average complexity rank of {m.group('rank')}",
+        )
+    return Diagnostic(
+        tool="xenon",
+        severity=Severity.ERROR,
+        file=None,
+        line=None,
+        column=None,
+        code=None,
+        message=msg.strip(),
+    )
+
+
+def parse_xenon(text: str) -> tuple[Diagnostic, ...]:
+    return tuple(
+        _xenon_diag(m.group("msg"))
+        for line in text.splitlines()
+        if (m := _XENON.match(line.strip())) is not None
+    )
+
+
 PARSERS: Final[dict[str, Parser]] = {
     "cargo": parse_rustc,
     "tsc": parse_tsc,
@@ -452,6 +510,7 @@ PARSERS: Final[dict[str, Parser]] = {
     "ocaml": parse_ocaml,
     "pytest": parse_pytest,
     "eslint": parse_eslint,
+    "xenon": parse_xenon,
 }
 
 
@@ -478,7 +537,7 @@ def parse_all(text: str, *, tool: str | None = None) -> tuple[Diagnostic, ...]:
     out: list[Diagnostic] = []
     # `ruff` and `cc` share the `file:line:col:` shape, so ordering matters: the
     # more specific parser (a lint code) is given the first chance to claim a line.
-    for name in ("cargo", "tsc", "pyright", "ruff", "cc", "ocaml", "pytest", "eslint"):
+    for name in ("cargo", "tsc", "pyright", "ruff", "cc", "ocaml", "pytest", "eslint", "xenon"):
         for d in PARSERS[name](text):
             key = (d.file, d.line, d.column, d.code, d.message)
             if key in seen:
