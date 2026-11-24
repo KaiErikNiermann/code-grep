@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -146,3 +148,108 @@ class TestTask1UnoutlinedLanguagesSaySo:
         f.write_text("# nothing\n")
         with pytest.raises(TargetError, match="Its outline lists no definitions"):
             resolve(parse_target(f"{f}@zz"))
+
+
+# --- TASK-2. An unreadable file read as "no matches" ------------------------------
+
+
+@pytest.fixture
+def locked_file(tmp_path: Path) -> Iterator[Path]:
+    f = tmp_path / "a.py"
+    f.write_text("def f():\n    pass\n")
+    f.chmod(0)
+    yield f
+    f.chmod(0o644)
+
+
+class TestTask2UnreadablePaths:
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["ast", "pass", "--lang", "python", "{f}"],
+            ["outline", "{f}"],
+            ["show", "{f}:1"],
+            ["find", "pass", "{f}"],
+        ],
+    )
+    def test_a_named_unreadable_file_exits_two_and_says_so(
+        self,
+        args: list[str],
+        locked_file: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # `cg ast` said "no matches", `cg outline` blamed the language, `cg show`
+        # raised a PermissionError traceback.
+        monkeypatch.setattr(sys, "argv", ["cg", *(a.format(f=locked_file) for a in args)])
+        with pytest.raises(SystemExit) as exc:
+            run()
+        assert exc.value.code == 2
+        assert "cannot read" in capsys.readouterr().err
+
+    def test_ast_over_a_directory_names_the_files_it_could_not_read(
+        self, locked_file: Path, has_ast_grep: bool, has_rg: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _need(has_ast_grep and has_rg, "ast-grep and rg")
+        (locked_file.parent / "b.py").write_text("def g():\n    pass\n")
+        with caplog.at_level(logging.WARNING, logger="codegrep"):
+            hits = astgrep.search("pass", (str(locked_file.parent),), lang="python")
+        assert [Path(h.file).name for h in hits] == ["b.py"]
+        assert any("a.py" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.parametrize(
+        ("name", "code"),
+        [
+            ("x.gd", "func f():\n\tpass\n"),
+            ("x.css", ".a { color: red; }\n"),
+            ("x.svelte", "<script>\nfunction g() {}\n</script>\n"),
+            ("x.py", "def f():\n    pass\n"),
+        ],
+    )
+    def test_outline_of_a_directory_skips_an_unreadable_file_with_a_warning(
+        self,
+        name: str,
+        code: str,
+        tmp_path: Path,
+        has_ast_grep: bool,
+        has_rg: bool,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # The GDScript, CSS and Svelte readers raised PermissionError; ast-grep's own
+        # outline printed an ERROR line to stderr that cg dropped, and exited 0.
+        _need(has_ast_grep and has_rg, "ast-grep and rg")
+        locked = tmp_path / name
+        locked.write_text(code)
+        locked.chmod(0)
+        try:
+            with caplog.at_level(logging.WARNING, logger="codegrep"):
+                outlines = astgrep.outline((str(tmp_path),))
+        finally:
+            locked.chmod(0o644)
+        assert not any(o.symbols for o in outlines)
+        assert any(name in r.getMessage() for r in caplog.records)
+
+
+# --- TASK-3. ast-grep's "pattern contains an ERROR node" warning was dropped -------
+
+
+class TestTask3PatternWarning:
+    def test_a_pattern_that_does_not_parse_is_reported(
+        self, tmp_path: Path, has_ast_grep: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "a.py"
+        f.write_text("f(1)\n")
+        with caplog.at_level(logging.WARNING, logger="codegrep"):
+            assert astgrep.search("f(", (str(f),), lang="python") == ()
+        assert any("does not parse as python" in r.getMessage() for r in caplog.records)
+
+    def test_a_pattern_that_parses_is_not(
+        self, tmp_path: Path, has_ast_grep: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "a.py"
+        f.write_text("f(1)\n")
+        with caplog.at_level(logging.WARNING, logger="codegrep"):
+            assert len(astgrep.search("f($A)", (str(f),), lang="python")) == 1
+        assert not caplog.records

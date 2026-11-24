@@ -127,8 +127,9 @@ class TestIssue1FindPaths:
         assert any("Permission denied" in r.getMessage() for r in caplog.records)
 
     def test_unreadable_directory_alone_is_an_error(self, locked: Path, has_rg: bool) -> None:
+        # Since TASK-2 the path check refuses it before rg runs.
         _need(has_rg, "rg")
-        with pytest.raises(RuntimeError, match="ripgrep failed"):
+        with pytest.raises(RuntimeError, match="cannot read"):
             search.raw_hits("free_function", (str(locked),), SearchOptions())
 
     @pytest.mark.usefixtures("locked")

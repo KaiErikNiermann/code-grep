@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import bisect
 import functools
+import logging
 import os
 import re
 import shutil
@@ -28,6 +29,8 @@ from codegrep.lines import cached_lines
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
 from codegrep.tool_exit import check_exit
+
+log = logging.getLogger(__name__)
 
 TIMEOUT_S: Final = 120
 
@@ -332,6 +335,10 @@ def _check_language(lang: str | None) -> None:
 
 
 def _run(args: list[str], *, stdin: str | None = None) -> str:
+    return _run_proc(args, stdin=stdin).stdout
+
+
+def _run_proc(args: list[str], *, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     sg = compix.config()
     proc = subprocess.run(  # noqa: S603 -- argv list, no shell; the binary comes from shutil.which
         [binary(), args[0], "--config", str(sg.path), *sg.flags, *args[1:]],
@@ -343,7 +350,15 @@ def _run(args: list[str], *, stdin: str | None = None) -> str:
     )
     # ast-grep exits 1 when a search finds nothing; that is not an error.
     check_exit(proc, f"ast-grep {' '.join(args)}", partial=bool(proc.stdout.strip()))
-    return proc.stdout
+    # A file ast-grep could not read or parse is an `ERROR:` line on stderr while
+    # the run still exits 0 (`outline` on a directory with an unreadable file, in
+    # 0.51.3): the result is missing that file, so say so.
+    for line in proc.stderr.splitlines():
+        if line.startswith("ERROR:"):
+            log.warning(
+                "ast-grep skipped part of its input: %s", line.removeprefix("ERROR:").strip()
+            )
+    return proc
 
 
 # What follows a name where it is being defined rather than used as a type, tag
@@ -511,7 +526,7 @@ def _own_outlines(
     globs = tuple(f"*{ext}" for ext in sorted(reader.extensions))
     return (
         *(reader.outline(p) for p in files),
-        *(reader.outline(p, members=False) for p in ripgrep.files(dirs, globs)),
+        *(reader.outline(p, members=False) for p in _readable_files(dirs, globs)),
     )
 
 
@@ -522,7 +537,7 @@ def _svelte_outlines(paths: tuple[str, ...], lang: str | None) -> tuple[Outline,
     globs = tuple(f"*{ext}" for ext in sorted(svelte.EXTENSIONS))
     return (
         *(_svelte_outline(p) for p in files),
-        *(_svelte_outline(p, members=False) for p in ripgrep.files(dirs, globs)),
+        *(_svelte_outline(p, members=False) for p in _readable_files(dirs, globs)),
     )
 
 
@@ -1230,11 +1245,40 @@ def outline_of(file: str) -> Outline | None:
     return got[0] if got else None
 
 
+# ast-grep 0.51's warning for a pattern that does not parse in the language; it
+# exits 0 with no matches, so without this the result reads as a real absence.
+_PATTERN_ERROR_NODE: Final = "Pattern contains an ERROR node"
+
+
+def _warn_unreadable(paths: tuple[str, ...], lang: str) -> None:
+    """Warn about files of `lang` under the directories in `paths` that cannot be read.
+
+    `ast-grep run` skips them without a word and exits as for "no match"; the
+    paths named directly were already checked by `check_paths`.
+    """
+    dirs = tuple(p for p in paths if Path(p).is_dir())
+    if dirs and (globs := extension_globs().get(lang, ())):
+        _readable_files(dirs, globs)
+
+
+def _readable_files(dirs: tuple[str, ...], globs: tuple[str, ...]) -> tuple[str, ...]:
+    """The files under `dirs` matching `globs` that can be read; a warning names the rest."""
+    files = ripgrep.files(dirs, globs)
+    if skipped := [f for f in files if not os.access(f, os.R_OK)]:
+        log.warning(
+            "skipped %d unreadable file(s), so the result is missing them: %s",
+            len(skipped),
+            ", ".join(skipped[:5]) + (" ..." if len(skipped) > 5 else ""),
+        )
+        return tuple(f for f in files if f not in set(skipped))
+    return files
+
+
 def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...]:
     """Run a structural `ast-grep` pattern and return its matches."""
     check_paths(paths)
     _check_language(lang)
-    out = _run(
+    proc = _run_proc(
         [
             "run",
             "--pattern",
@@ -1248,8 +1292,17 @@ def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...
             *paths,
         ]
     )
+    if _PATTERN_ERROR_NODE in proc.stderr:
+        log.warning(
+            "the pattern does not parse as %s (ast-grep found an ERROR node in it), so it may "
+            "match nothing or the wrong code: write it as a complete %s expression or statement, "
+            "with $NAME for a node and $$$ for a list",
+            lang,
+            lang,
+        )
+    _warn_unreadable(paths, lang)
     hits: list[Hit] = []
-    for raw_line in out.splitlines():
+    for raw_line in proc.stdout.splitlines():
         stripped = raw_line.strip()
         if not stripped:
             continue

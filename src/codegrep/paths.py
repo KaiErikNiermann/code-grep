@@ -13,11 +13,13 @@ Checking here rather than per-subcommand keeps that guarantee uniform: every
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from typing import Final
 
 
 class PathNotFoundError(RuntimeError):
-    """Raised when a requested path does not exist."""
+    """Raised when a requested path does not exist, or cannot be read."""
 
 
 def check_paths(paths: tuple[str, ...]) -> None:
@@ -29,3 +31,12 @@ def check_paths(paths: tuple[str, ...]) -> None:
     missing = [p for p in paths if not Path(p).exists()]
     if missing:
         raise PathNotFoundError(f"no such path: {', '.join(missing)}")
+    # ast-grep skips an unreadable file without a word and exits as for "no match",
+    # so `cg ast` read one as "no matches" and `cg outline` as an unknown language.
+    unreadable = [p for p in paths if not os.access(p, _NEEDED_ACCESS[Path(p).is_dir()])]
+    if unreadable:
+        raise PathNotFoundError(f"cannot read: {', '.join(unreadable)} (permission denied)")
+
+
+# A file is read; a directory is listed and entered.
+_NEEDED_ACCESS: Final = {False: os.R_OK, True: os.R_OK | os.X_OK}

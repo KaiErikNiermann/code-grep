@@ -17,6 +17,7 @@ from typing import Final
 from codegrep import astgrep, cdecl
 from codegrep.lines import read_lines
 from codegrep.models import Outline, Span, Symbol, SymbolKind
+from codegrep.paths import check_paths
 
 # FILE:LINE, FILE@SYMBOL, or bare FILE. The line form matches `grep -n` output
 # and rg's `file:line:col`, so a hit can be pasted straight back in.
@@ -306,6 +307,7 @@ def resolve(
     path = Path(target.file)
     if not path.is_file():
         raise TargetError(f"no such file: {target.file}")
+    check_paths((target.file,))
     src = read_lines(path)
     n = len(src)
     outline = _safe_outline(path, lang)
