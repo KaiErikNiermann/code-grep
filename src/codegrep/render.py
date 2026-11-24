@@ -22,6 +22,7 @@ from rich.console import Console
 from rich.syntax import Syntax
 from rich.text import Text
 
+from codegrep import astgrep
 from codegrep.models import Diagnostic, Hit, Outline, Severity, Symbol
 from codegrep.show import Excerpt
 
@@ -193,24 +194,10 @@ def render_excerpt(
 
 
 def _lexer_for(file: str) -> str:
-    return {
-        ".py": "python",
-        ".rs": "rust",
-        ".ts": "typescript",
-        ".tsx": "tsx",
-        ".js": "javascript",
-        ".go": "go",
-        ".ml": "ocaml",
-        ".mli": "ocaml",
-        ".c": "c",
-        ".h": "c",
-        ".cpp": "cpp",
-        ".java": "java",
-        ".rb": "ruby",
-        ".sh": "bash",
-        ".css": "css",
-        ".html": "html",
-    }.get(Path(file).suffix.lower(), "text")
+    """The file's language, which Pygments names the same way for every language but compix
+    and svelte; rich shows a name Pygments does not know as plain text. A hand-written table
+    here had covered 16 of the 34 extensions, so `.hpp`, Kotlin or Lua came out unhighlighted."""
+    return astgrep.language_for(Path(file)) or "text"
 
 
 _SEV_STYLE: dict[Severity, str] = {

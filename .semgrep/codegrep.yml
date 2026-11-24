@@ -56,3 +56,34 @@ rules:
       - pattern-not: '[..., "--", *($P or $D)]'
     metadata:
       rcp-origin: code-grep rcp run 2026-11-24, dash-leading path read as a flag
+  # Merged 2026-11-24: search._LANG_GLOBS and render._lexer_for were
+  # hand-written copies of astgrep._EXT_LANG that had drifted. The first lacked
+  # bash, css, haskell, html, json and yaml, so `cg find --lang css` filtered
+  # nothing and searched every file; the second covered 16 of 34 extensions, so
+  # `cg show` left .hpp, Kotlin or Lua unhighlighted. Issues 23 and 25 each had
+  # to add their extensions to two tables.
+  - id: cg-language-table-use-ext-lang
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A second table of which extension is which language drifts from
+      `astgrep._EXT_LANG` (one copy had already lost six languages). Derive it:
+      `astgrep.extension_globs()` / `astgrep.language_for` (2 copies merged).
+    paths:
+      exclude: [src/codegrep/astgrep.py]
+    pattern-either:
+      - patterns:
+          - pattern: '{..., $K: ("$G", ...), ...}'
+          - metavariable-regex:
+              metavariable: $G
+              regex: ^\*\.\w+$
+      - patterns:
+          - pattern: '{..., "$E": "$L", ...}'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^\.\w+$
+          - metavariable-regex:
+              metavariable: $L
+              regex: ^[a-z]+$
+    metadata:
+      rcp-origin: code-grep 2026-11-24 expand, `cg find --lang css` searched every file

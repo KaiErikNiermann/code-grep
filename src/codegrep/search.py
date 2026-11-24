@@ -26,31 +26,11 @@ from codegrep.tool_exit import check_exit
 TIMEOUT_S: Final = 120
 
 # Extension globs per language, used for `--glob` filtering. Derived from the
-# same table ast-grep is driven with so `cg find --lang python` and
-# `cg ast --lang python` scope to exactly the same file set.
-_LANG_GLOBS: Final[dict[str, tuple[str, ...]]] = {
-    "python": ("*.py", "*.pyi"),
-    "rust": ("*.rs",),
-    "typescript": ("*.ts", "*.mts", "*.cts"),
-    "tsx": ("*.tsx",),
-    "javascript": ("*.js", "*.mjs", "*.cjs", "*.jsx"),
-    "go": ("*.go",),
-    "c": ("*.c", "*.h"),
-    "cpp": ("*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hh", "*.hlsl", "*.hlsli"),
-    "java": ("*.java",),
-    "ruby": ("*.rb",),
-    "ocaml": ("*.ml", "*.mli"),
-    "lua": ("*.lua",),
-    "elixir": ("*.ex", "*.exs"),
-    "kotlin": ("*.kt",),
-    "scala": ("*.scala",),
-    "swift": ("*.swift", "*.script", "*.reds"),
-    "php": ("*.php",),
-    "csharp": ("*.cs",),
-    "compix": ("*.cx",),
-    "gdscript": ("*.gd",),
-    "svelte": ("*.svelte",),
-}
+# table ast-grep is driven with, so `cg find --lang python` and `cg ast --lang
+# python` scope to the same file set. A second hand-written copy here had drifted:
+# it lacked bash, css, haskell, html, json and yaml, and a language with no globs
+# filtered nothing, so `cg find --lang css` searched every file.
+_LANG_GLOBS: Final = astgrep.extension_globs()
 
 
 # `find` is advertised as the replacement for `grep -rn`, so a caller arrives
@@ -117,6 +97,15 @@ class SearchOptions:
     after_context: int = 0
 
 
+def _lang_globs(lang: str | None) -> tuple[str, ...]:
+    """The globs that scope a search to `lang`; an unknown name is an error, not "every file"."""
+    if lang is None:
+        return ()
+    if (globs := _LANG_GLOBS.get(lang)) is None:
+        raise ValueError(f"unknown --lang {lang!r}; known: {', '.join(sorted(_LANG_GLOBS))}")
+    return globs
+
+
 def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> list[str]:
     switches = {
         "--ignore-case": opts.ignore_case,
@@ -129,7 +118,7 @@ def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> li
         "--before-context": opts.before_context or None,
         "--after-context": opts.after_context or None,
     }
-    globs = (*opts.globs, *_LANG_GLOBS.get(opts.lang or "", ()))
+    globs = (*opts.globs, *_lang_globs(opts.lang))
     return [
         "--json",
         "--no-heading",

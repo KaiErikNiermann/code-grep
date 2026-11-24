@@ -117,6 +117,27 @@ class TestFindCmd:
         assert "notes.md" not in by_type.stdout
         assert by_type.stdout == by_lang.stdout
 
+    def test_a_mapped_language_scopes_to_its_files(self, tree: Path, has_rg: bool) -> None:
+        # `--lang css` once filtered nothing: find's own copy of the extension table
+        # had no css, and a language without globs searched every file.
+        _need(has_rg, "rg")
+        res = runner.invoke(app, ["find", "free_function", str(tree), "--lang", "css", "--bare"])
+        assert (res.exit_code, res.stdout.strip()) == (1, "no matches")
+
+    def test_an_unknown_language_exits_two_and_names_the_known_ones(
+        self,
+        tree: Path,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_rg, "rg")
+        monkeypatch.setattr(sys, "argv", ["cg", "find", "free_function", str(tree), "-t", "py"])
+        with pytest.raises(SystemExit) as exc:
+            run()
+        assert exc.value.code == 2
+        assert "unknown --lang 'py'; known: bash, c," in capsys.readouterr().err
+
 
 class TestRegexFlavourHint:
     def test_empty_result_from_a_bre_pattern_is_explained(

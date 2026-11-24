@@ -31,3 +31,12 @@ argv = ["rg", "--files", "--", *dirs]
 argv = ["rg", "--regexp", "pat", "--", *(paths or (".",))]
 # ok: cg-subprocess-paths-after-double-dash
 argv = ["sg", "outline", *flags]
+
+# ruleid: cg-language-table-use-ext-lang
+LANG_GLOBS = {"python": ("*.py", "*.pyi"), "rust": ("*.rs",)}
+# ruleid: cg-language-table-use-ext-lang
+EXT_LANG = {".py": "python", ".rs": "rust"}
+# ok: cg-language-table-use-ext-lang
+EXTS = frozenset({".py", ".rs"})
+# ok: cg-language-table-use-ext-lang
+ABBREV = {"function": "fn", "exception": "exn"}

@@ -111,6 +111,14 @@ _EXT_LANG: Final[dict[str, str]] = {
 }
 
 
+def extension_globs() -> dict[str, tuple[str, ...]]:
+    """`*.ext` globs per language, from the one table of which extension is which language."""
+    globs: dict[str, list[str]] = {}
+    for ext, lang in _EXT_LANG.items():
+        globs.setdefault(lang, []).append(f"*{ext}")
+    return {lang: tuple(g) for lang, g in globs.items()}
+
+
 # Languages ast-grep cannot parse at all, checked before shelling out so the
 # error names the limitation instead of surfacing a raw clap parse failure.
 UNSUPPORTED: Final[frozenset[str]] = frozenset({ocaml.LANG, gdscript.LANG, svelte.LANG})
