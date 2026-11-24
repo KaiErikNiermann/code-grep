@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -25,17 +26,21 @@ from pathlib import Path
 from typing import Any
 
 from codegrep.cdecl import without_template_args
+from codegrep.lines import read_lines
 
 EXTS = frozenset(
     {".py", ".rs", ".ts", ".tsx", ".js", ".mjs", ".go", ".c", ".h", ".cpp", ".hpp", ".cc"}
     | {".java", ".rb", ".lua", ".kt", ".swift", ".php", ".cs", ".sh", ".svelte", ".gd"}
-    | {".ex", ".scala", ".hs", ".reds", ".script"}
+    | {".ex", ".scala", ".hs", ".reds", ".script", ".ml", ".mli", ".css"}
 )
 SKIP_PARTS = frozenset(
     {"node_modules", ".git", "target", ".venv", "venv", "dist", "build", ".svelte-kit"}
     | {"__pycache__", ".scratch"}
 )
 MAX_BYTES = 400_000
+OCAML_OPERATOR = re.compile(r"\([^()\s]+\)")
+# One `cg` call that takes longer than this is reported as a problem, not waited on.
+CG_TIMEOUT_S = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +68,16 @@ def _walk(symbols: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _bracketed_by_design(path: Path, name: str) -> bool:
+    """An OCaml operator binding (`(+++)`) or a CSS selector (`[hidden]`, `:is(a, b)`)."""
+    ocaml_operator = path.suffix in {".ml", ".mli"} and OCAML_OPERATOR.fullmatch(name) is not None
+    return ocaml_operator or path.suffix == ".css"
+
+
 def _symbol_problems(path: Path, s: dict[str, Any], lines: list[str]) -> list[Problem]:
     name, line, col = str(s["name"]), int(s["name_line"]), int(s["name_column"])
     where = f"{path}:{line}:{col} {s['raw_kind']} {name!r}"
-    if "\n" in name or name[:1] in "({[":
+    if "\n" in name or (name[:1] in "({[" and not _bracketed_by_design(path, name)):
         return [Problem(path.suffix, "bad-name", where)]
     if name == "exports" and s["raw_kind"] == "module":
         return []  # ast-grep's own name for an `export { ... }` clause
@@ -82,10 +93,19 @@ def _symbol_problems(path: Path, s: dict[str, Any], lines: list[str]) -> list[Pr
     return problems
 
 
+def _cg(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run this checkout's `cg` (not whichever is on PATH), giving up after `CG_TIMEOUT_S`."""
+    argv = [sys.executable, "-m", "codegrep.cli", *args]
+    try:
+        return subprocess.run(
+            argv, capture_output=True, text=True, timeout=CG_TIMEOUT_S, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, "", f"timed out after {CG_TIMEOUT_S}s")
+
+
 def check(path: Path) -> list[Problem]:
-    proc = subprocess.run(
-        ["cg", "outline", "--json", str(path)], capture_output=True, text=True, check=False
-    )
+    proc = _cg("outline", "--json", str(path))
     if proc.returncode not in (0, 1):
         return [
             Problem(path.suffix, "error", f"{path}: exit {proc.returncode} {proc.stderr[:160]}")
@@ -94,7 +114,7 @@ def check(path: Path) -> list[Problem]:
         records: list[dict[str, Any]] = json.loads(proc.stdout)
     except json.JSONDecodeError:
         return [Problem(path.suffix, "no-json", f"{path}: {proc.stderr.strip()[:120]}")]
-    lines = path.read_text(errors="replace").splitlines()
+    lines = list(read_lines(path))
     problems = [
         p
         for rec in records
@@ -106,9 +126,7 @@ def check(path: Path) -> list[Problem]:
         name = str(s["name"])
         if name == "exports" or name[:1] in "[{(" or " " in name:
             continue
-        shown = subprocess.run(
-            ["cg", "show", f"{path}@{name}"], capture_output=True, text=True, check=False
-        )
+        shown = _cg("show", f"{path}@{name}")
         if shown.returncode != 0:
             detail = f"{path}@{name}: {shown.stderr.strip()[:150]}"
             problems.append(Problem(path.suffix, "show-fails", detail))
