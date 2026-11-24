@@ -23,7 +23,7 @@ from rich.logging import RichHandler
 from codegrep import astgrep, render, search
 from codegrep.astgrep import AstGrepUnavailableError, UnsupportedLanguageError
 from codegrep.diagnostics import PARSERS, parse_all
-from codegrep.models import Diagnostic, Severity, SymbolKind
+from codegrep.models import Diagnostic, Hit, Severity, SymbolKind
 from codegrep.paths import PathNotFoundError
 from codegrep.ripgrep import RipgrepUnavailableError
 from codegrep.search import SearchOptions
@@ -44,6 +44,12 @@ app = typer.Typer(
 # and costs tokens in an agent transcript for no benefit.
 console = Console(soft_wrap=True)
 err_console = Console(stderr=True, soft_wrap=True)
+
+# Options several commands share, declared once so their flags and help cannot drift.
+JsonOption = Annotated[bool, typer.Option("--json", help="Emit JSON.")]
+QuietOption = Annotated[
+    bool, typer.Option("--quiet", "-q", help="Locations only, no matched text.")
+]
 log = logging.getLogger("codegrep")
 
 
@@ -95,7 +101,7 @@ def outline_cmd(
         list[SymbolKind] | None,
         typer.Option("--kind", "-k", help="Keep only these symbol kinds (repeatable)."),
     ] = None,
-    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+    as_json: JsonOption = False,
 ) -> None:
     """Table of contents for a file (with members) or a directory (top level only).
 
@@ -137,7 +143,7 @@ def show_cmd(
     lang: Annotated[
         str | None, typer.Option("--lang", "-l", help="Force a language instead of inferring it.")
     ] = None,
-    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+    as_json: JsonOption = False,
 ) -> None:
     """Print the definition enclosing a location, not a guessed line window.
 
@@ -195,10 +201,8 @@ def find_cmd(
     ] = None,
     hidden: Annotated[bool, typer.Option("--hidden", help="Search hidden files too.")] = False,
     bare: Annotated[bool, typer.Option("--bare", help="Skip symbol annotation (faster).")] = False,
-    quiet: Annotated[
-        bool, typer.Option("--quiet", "-q", help="Locations only, no matched text.")
-    ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+    quiet: QuietOption = False,
+    as_json: JsonOption = False,
     # `grep -rn` is the habit this replaces; `find` always recurses and always
     # prints line numbers, so both flags are accepted and change nothing.
     line_number: Annotated[
@@ -236,12 +240,7 @@ def find_cmd(
     # it out of the way of `--json` and of a piped result.
     if not hits and not fixed and (hint := search.regex_flavour_hint(pattern)) is not None:
         err_console.print(f"[yellow]hint:[/yellow] {hint}")
-    if as_json:
-        render.dump_json(list(hits), console)
-        return
-    render.render_hits(hits, console, show_text=not quiet)
-    if not hits:
-        raise typer.Exit(1)
+    _emit_hits(hits, quiet=quiet, as_json=as_json)
 
 
 @app.command("ast")
@@ -251,10 +250,8 @@ def ast_cmd(
     lang: Annotated[
         str | None, typer.Option("--lang", "-l", help="Language (inferred from paths if omitted).")
     ] = None,
-    quiet: Annotated[
-        bool, typer.Option("--quiet", "-q", help="Locations only, no matched text.")
-    ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+    quiet: QuietOption = False,
+    as_json: JsonOption = False,
 ) -> None:
     """Structural search by code shape, via ast-grep.
 
@@ -267,10 +264,15 @@ def ast_cmd(
     if resolved is None:
         raise typer.BadParameter("could not infer language; pass --lang (e.g. --lang python)")
     hits = search.annotate(astgrep.search(pattern, targets, lang=resolved))
+    _emit_hits(hits, quiet=quiet, as_json=as_json)
+
+
+def _emit_hits(hits: tuple[Hit, ...], *, quiet: bool, as_json: bool) -> None:
+    """Print search hits; exit 1 when there are none, as grep does."""
     if as_json:
         render.dump_json(list(hits), console)
-        return
-    render.render_hits(hits, console, show_text=not quiet)
+    else:
+        render.render_hits(hits, console, show_text=not quiet)
     if not hits:
         raise typer.Exit(1)
 
@@ -306,7 +308,7 @@ def errors_cmd(
         bool,
         typer.Option("--context", help="Also print the enclosing definition of each location."),
     ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+    as_json: JsonOption = False,
 ) -> None:
     """Normalise build/test/lint output into `severity file:line:col code message`.
 
