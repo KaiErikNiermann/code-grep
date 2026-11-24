@@ -253,3 +253,29 @@ class TestTask3PatternWarning:
         with caplog.at_level(logging.WARNING, logger="codegrep"):
             assert len(astgrep.search("f($A)", (str(f),), lang="python")) == 1
         assert not caplog.records
+
+
+# --- TASK-4. A misparsed C++ member was outlined with an empty name ---------------
+
+
+def test_task4_a_member_recovered_around_an_ifdef_has_a_name(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    # Cut down from CLI11's TypeTools.hpp: an `#ifdef` inside `decltype(...)`.
+    _need(has_ast_grep, "ast-grep")
+    f = tmp_path / "t.hpp"
+    f.write_text(
+        "template <typename T, typename C> class is_direct_constructible {\n"
+        "    template <typename TT, typename CC>\n"
+        "    static auto test(int, std::true_type) -> decltype(\n"
+        "#ifdef __CUDACC__\n#ifdef DIAG\n#pragma nv_diag_suppress 2361\n#else\n"
+        "#pragma diag_suppress 2361\n#endif\n#endif\n"
+        "        TT{std::declval<CC>()}\n"
+        "#ifdef __CUDACC__\n#ifdef DIAG\n#pragma nv_diag_default 2361\n#else\n"
+        "#pragma diag_default 2361\n#endif\n#endif\n"
+        "        ,\n        std::is_move_assignable<TT>());\n"
+        "};\n"
+    )
+    outline = astgrep.outline_of(str(f))
+    assert outline is not None
+    assert all(s.name for s in outline.flat())

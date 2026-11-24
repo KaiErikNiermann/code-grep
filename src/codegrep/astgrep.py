@@ -434,7 +434,7 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
         name_column=name_column,
         exported=jsonio.get_bool(raw, "isExported"),
         is_import=jsonio.get_bool(raw, "isImport"),
-        members=tuple(_parse_symbol(jsonio.obj(m), file) for m in jsonio.get_array(raw, "members")),
+        members=tuple(_parse_symbol(m, file) for m in _named(jsonio.get_array(raw, "members"))),
     )
 
 
@@ -1007,13 +1007,16 @@ def _clean_names(item: JsonObject) -> JsonObject:
     }
 
 
+def _named(items: list[JsonValue]) -> Iterator[JsonObject]:
+    """The items that have a name: a rule's `$NAME` can bind a node tree-sitter
+    inserted as missing while recovering from a parse error, which has no text (a
+    `#ifdef` inside a C++ `decltype(...)` gave a member method named "")."""
+    return (i for i in map(jsonio.obj, items) if jsonio.get_str(i, "name").strip())
+
+
 def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
     items = _c_family_items(path, language, items)
-    # A rule's `$NAME` can bind a node tree-sitter inserted as missing while
-    # recovering from a parse error, which has no text.
-    symbols = tuple(
-        _parse_symbol(i, path) for i in map(jsonio.obj, items) if jsonio.get_str(i, "name").strip()
-    )
+    symbols = tuple(_parse_symbol(i, path) for i in _named(items))
     return Outline(
         file=path, language=language, symbols=symbols or _fallback_symbols(path, language)
     )
