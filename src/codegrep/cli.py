@@ -23,7 +23,7 @@ from rich.logging import RichHandler
 from codegrep import astgrep, render, search
 from codegrep.astgrep import AstGrepUnavailableError, UnsupportedLanguageError
 from codegrep.diagnostics import PARSERS, parse_all
-from codegrep.models import Diagnostic, SymbolKind
+from codegrep.models import Diagnostic, Severity, SymbolKind
 from codegrep.paths import PathNotFoundError
 from codegrep.ripgrep import RipgrepUnavailableError
 from codegrep.search import SearchOptions
@@ -313,18 +313,24 @@ def errors_cmd(
     Replaces the `2>&1 | grep '^error'` reflex, which drops rustc's location
     (it sits on the following `-->` line) and cannot handle two toolchains in
     one log. Reads stdin by default: `cargo build 2>&1 | cg errors`.
+
+    Exits 1 when it reports at least one error, 0 when it reports only warnings
+    and notes or nothing, and 2 on a usage error, like a linter, so
+    `cargo build 2>&1 | cg errors && deploy` deploys only a clean build.
     """
     text = file.read_text(errors="replace") if file is not None else sys.stdin.read()
     diags = parse_all(text, tool=tool)
     if not warnings:
-        diags = tuple(d for d in diags if d.severity.value != "warning")
+        diags = tuple(d for d in diags if d.severity is not Severity.WARNING)
     if as_json:
         render.dump_json(list(diags), console)
-        return
-    render.render_diagnostics(diags, console)
-    if context:
-        console.print()
-        _render_diagnostic_context(diags)
+    else:
+        render.render_diagnostics(diags, console)
+        if context:
+            console.print()
+            _render_diagnostic_context(diags)
+    if any(d.severity is Severity.ERROR for d in diags):
+        raise typer.Exit(1)
 
 
 def _render_diagnostic_context(diags: tuple[Diagnostic, ...]) -> None:

@@ -189,7 +189,7 @@ class TestFailLoudPaths:
 class TestErrorsCmd:
     def test_reads_stdin(self) -> None:
         res = runner.invoke(app, ["errors"], input="src/a.py:3:1: F401 `os` unused\n")
-        assert res.exit_code == 0
+        assert res.exit_code == 1  # it reported an error (issue 35)
         assert "F401" in res.stdout
 
     def test_no_warnings_filter(self, tmp_path: Path) -> None:
@@ -204,6 +204,19 @@ class TestErrorsCmd:
     def test_json_output(self) -> None:
         res = runner.invoke(app, ["errors", "--json"], input="src/a.py:3:1: F401 `os` unused\n")
         assert json.loads(res.stdout)[0]["code"] == "F401"
+
+    # Known issue 35: exit 1 when an error is reported, 0 for warnings only or nothing.
+    def test_exit_code_reflects_errors(self) -> None:
+        rust_error = "error[E0308]: mismatched types\n  --> src/main.rs:5:9\n"
+        rust_warning = "warning: unused variable\n  --> src/main.rs:5:9\n"
+        assert runner.invoke(app, ["errors"], input=rust_error).exit_code == 1
+        assert runner.invoke(app, ["errors", "--json"], input=rust_error).exit_code == 1
+        assert runner.invoke(app, ["errors"], input=rust_warning).exit_code == 0
+        assert runner.invoke(app, ["errors"], input="all good\n").exit_code == 0
+
+    def test_dropping_warnings_does_not_change_an_error_exit(self) -> None:
+        log = "warning: unused\n  --> src/a.rs:1:1\nerror: bad\n  --> src/a.rs:2:1\n"
+        assert runner.invoke(app, ["errors", "--no-warnings"], input=log).exit_code == 1
 
 
 def test_version_names_the_code_that_is_running() -> None:
