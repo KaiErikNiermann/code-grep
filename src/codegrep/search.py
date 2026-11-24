@@ -149,7 +149,7 @@ def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> li
 def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple[Hit, ...]:
     """Matches from ripgrep, before symbol annotation."""
     check_paths(paths)
-    proc = subprocess.run(
+    proc = subprocess.run(  # noqa: S603 -- argv list, no shell; the binary comes from shutil.which
         [ripgrep.binary(), *_build_args(pattern, paths, opts)],
         capture_output=True,
         text=True,

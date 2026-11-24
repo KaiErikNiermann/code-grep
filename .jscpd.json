@@ -1,0 +1,10 @@
+{
+  "path": ["src", "scripts"],
+  "format": ["python"],
+  "minTokens": 40,
+  "threshold": 1,
+  "ignore": ["**/__pycache__/**", "**/grammars/**"],
+  "reporters": ["console"],
+  "absolute": false,
+  "gitignore": true
+}

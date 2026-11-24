@@ -1,0 +1,32 @@
+# Planted cases for .semgrep/codegrep.yml; `semgrep --test .semgrep` checks them.
+from pathlib import Path
+
+path = Path("x")
+node = object()
+paths = ("a",)
+dirs = ("b",)
+
+# ruleid: cg-source-lines-use-lines-module
+a = path.read_text(errors="replace").splitlines()
+# ruleid: cg-source-lines-use-lines-module
+b = path.read_bytes().decode().splitlines()
+# ok: cg-source-lines-use-lines-module
+c = "tool output\nlines".splitlines()
+
+# ruleid: cg-tree-sitter-column-use-tsnode
+col = node.start_point.column
+# ruleid: cg-tree-sitter-column-use-tsnode
+row, col = node.start_point
+# ok: cg-tree-sitter-column-use-tsnode
+line = node.start_point.row + 1
+
+# ruleid: cg-subprocess-paths-after-double-dash
+argv = ["rg", "--json", "pat", *paths]
+# ruleid: cg-subprocess-paths-after-double-dash
+argv = ["rg", "--regexp", "pat", *(paths or (".",))]
+# ok: cg-subprocess-paths-after-double-dash
+argv = ["rg", "--files", "--", *dirs]
+# ok: cg-subprocess-paths-after-double-dash
+argv = ["rg", "--regexp", "pat", "--", *(paths or (".",))]
+# ok: cg-subprocess-paths-after-double-dash
+argv = ["sg", "outline", *flags]

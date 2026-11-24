@@ -1,0 +1,58 @@
+rules:
+  # Merged 2026-11-24: show.py, astgrep._lines, search._file_lines and
+  # scripts/outline_sweep.py each split source with `splitlines()`, which breaks
+  # at a form feed and U+2028 where ast-grep, ripgrep and tree-sitter do not,
+  # so `cg show` printed a GNU-style C function one line early.
+  - id: cg-source-lines-use-lines-module
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Source split with `splitlines()` is numbered differently from ast-grep,
+      ripgrep and tree-sitter (form feeds, U+2028, a lone CR). Use
+      `codegrep.lines.read_lines` / `cached_lines` / `split_lines` (4 copies
+      merged).
+    paths:
+      exclude: [src/codegrep/lines.py]
+    pattern-either:
+      - pattern: $P.read_text(...).splitlines(...)
+      - pattern: $P.read_bytes(...).splitlines(...)
+      - pattern: $P.read_bytes(...).decode(...).splitlines(...)
+    metadata:
+      rcp-origin: code-grep rcp run 2026-11-24, form-feed line shift
+  # Merged 2026-11-24: gdscript.py and svelte.py each turned tree-sitter's byte
+  # column into a character column by hand.
+  - id: cg-tree-sitter-column-use-tsnode
+    languages: [python]
+    severity: ERROR
+    message: >-
+      tree-sitter columns count bytes and rows count `\n` only. Use
+      `codegrep.tsnode.SourceLines.column` / `.span` / `.line` (2 hand-written
+      copies merged).
+    paths:
+      exclude: [src/codegrep/tsnode.py]
+    pattern-either:
+      - pattern: $N.start_point.column
+      - pattern: $N.end_point.column
+      - pattern: $N.start_point[1]
+      - pattern: ($R, $C) = $N.start_point
+    metadata:
+      rcp-origin: code-grep rcp run 2026-11-24, duplicate column arithmetic
+  # Fixed 2026-11-24 in search._build_args and astgrep's outline and search
+  # calls: a file named `-u.py` was read as a flag by rg and ast-grep.
+  - id: cg-subprocess-paths-after-double-dash
+    languages: [python]
+    severity: ERROR
+    message: >-
+      User-supplied paths spliced into a command line without a `--` before
+      them: a file named `-u.py` or `--pre=x` is read as a flag.
+    patterns:
+      - pattern-either:
+          - pattern: '[..., *$P]'
+          - pattern: '[..., *($P or $D)]'
+      - metavariable-regex:
+          metavariable: $P
+          regex: ^(paths|dirs|targets|files)$
+      - pattern-not: '[..., "--", *$P]'
+      - pattern-not: '[..., "--", *($P or $D)]'
+    metadata:
+      rcp-origin: code-grep rcp run 2026-11-24, dash-leading path read as a flag

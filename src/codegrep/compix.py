@@ -73,7 +73,7 @@ def _compile(output: Path) -> None:
         compiler, "-shared", "-fPIC", "-O2", "-std=c11", f"-I{_GRAMMAR}",
         *(str(_GRAMMAR / name) for name in _SOURCES), "-o", str(output),
     ]  # fmt: skip
-    proc = subprocess.run(
+    proc = subprocess.run(  # noqa: S603 -- argv list, no shell; the compiler comes from shutil.which
         command, capture_output=True, text=True, timeout=_BUILD_TIMEOUT_S, check=False
     )
     if proc.returncode != 0:

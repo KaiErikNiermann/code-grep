@@ -32,6 +32,8 @@ ruff = "^0.16.1"
 pyright = "^1.1.411"
 radon = "^6.0.1"
 xenon = "^0.9.3"
+pyrefly = "1.5.0"
+semgrep = "^1.186.0"
 
 [tool.ruff]
 src = ["src", "tests", "scripts"]
@@ -41,7 +43,11 @@ target-version = "py313"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "C4", "PTH", "RUF"]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "BLE", "S", "SIM", "C4", "PTH", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest's assertion rewriting is how the tests assert.
+"tests/**" = ["S101"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["codegrep"]
@@ -51,6 +57,29 @@ include = ["src/codegrep", "tests", "scripts"]
 exclude = ["**/__pycache__", "tests/fixtures"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
+
+[tool.pyrefly]
+# The fast first gate; pyright stays the checker of record.
+project-includes = ["src/codegrep", "tests", "scripts"]  # mirrors [tool.pyright] include
+project-excludes = ["tests/fixtures/**"]
+# src first: with the root first, src/ files also resolve as `src.codegrep`, and
+# every type then exists twice.
+search-path = ["src", "."]
+python-version = "3.13"
+preset = "strict"
+# A `# pyright: ignore[...]` line was already reviewed; pyrefly takes it as an
+# ignore of the whole line, whatever rule the comment names.
+enabled-ignores = ["type", "pyrefly", "pyright"]
+
+[tool.pyrefly.errors]
+invalid-format-spec = "error"  # off in strict; a format spec on a maybe-None value
+implicit-any-empty-container = "ignore"  # pyright's reportUnknown* covers these
+implicit-any-type-argument = "ignore"
+unnecessary-type-conversion = "ignore"
+
+[[tool.pyrefly.sub-config]]
+matches = "tests/**"  # tests patch module attributes on purpose
+errors = { method-assign = "ignore" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

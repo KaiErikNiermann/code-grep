@@ -31,7 +31,7 @@ def files(dirs: tuple[str, ...], globs: tuple[str, ...]) -> tuple[str, ...]:
     """Files under `dirs` matching any of `globs`, sorted, as `rg --files` walks them."""
     if not dirs:
         return ()
-    proc = subprocess.run(
+    proc = subprocess.run(  # noqa: S603 -- argv list, no shell; the binary comes from shutil.which
         [binary(), "--files", "--sort", "path", *(f"--glob={g}" for g in globs), "--", *dirs],
         capture_output=True,
         text=True,

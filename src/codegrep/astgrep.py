@@ -313,7 +313,7 @@ def _check_language(lang: str | None) -> None:
 
 def _run(args: list[str], *, stdin: str | None = None) -> str:
     sg = compix.config()
-    proc = subprocess.run(
+    proc = subprocess.run(  # noqa: S603 -- argv list, no shell; the binary comes from shutil.which
         [binary(), args[0], "--config", str(sg.path), *sg.flags, *args[1:]],
         input=stdin,
         capture_output=True,

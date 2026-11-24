@@ -56,7 +56,7 @@ def sample(root: Path, per_ext: int, seed: int) -> list[Path]:
         wanted = p.suffix in EXTS and not SKIP_PARTS & set(p.parts)
         if wanted and p.is_file() and p.stat().st_size < MAX_BYTES:
             by_ext[p.suffix].append(p)
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 -- a reproducible sample, not a secret
     return [f for fs in by_ext.values() for f in rng.sample(fs, min(per_ext, len(fs)))]
 
 
@@ -97,7 +97,7 @@ def _cg(*args: str) -> subprocess.CompletedProcess[str]:
     """Run this checkout's `cg` (not whichever is on PATH), giving up after `CG_TIMEOUT_S`."""
     argv = [sys.executable, "-m", "codegrep.cli", *args]
     try:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603 -- argv list, no shell
             argv, capture_output=True, text=True, timeout=CG_TIMEOUT_S, check=False
         )
     except subprocess.TimeoutExpired:
