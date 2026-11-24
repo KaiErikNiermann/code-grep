@@ -232,10 +232,8 @@ def annotate(hits: tuple[Hit, ...], *, workers: int = 8) -> tuple[Hit, ...]:
     files = sorted({h.file for h in hits})
     if not files:
         return hits
-    outlines: dict[str, Outline | None] = {}
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        for f, o in zip(files, ex.map(_safe_outline, files), strict=True):
-            outlines[f] = o
+        outlines = dict(zip(files, ex.map(_safe_outline, files), strict=True))
     return tuple(
         replace(h, enclosing=_enclosing(h, o) if (o := outlines.get(h.file)) else None)
         for h in hits

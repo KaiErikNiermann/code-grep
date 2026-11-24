@@ -220,21 +220,19 @@ _TSC: Final = re.compile(
 
 
 def parse_tsc(text: str) -> tuple[Diagnostic, ...]:
-    out: list[Diagnostic] = []
-    for line in text.splitlines():
-        if (m := _TSC.match(line.strip())) is not None:
-            out.append(
-                Diagnostic(
-                    tool="tsc",
-                    severity=_sev(m.group("sev")),
-                    file=m.group("file"),
-                    line=int(m.group("l1") or m.group("l2")),
-                    column=int(m.group("c1") or m.group("c2")),
-                    code=m.group("code"),
-                    message=m.group("msg").strip(),
-                )
-            )
-    return tuple(out)
+    return tuple(
+        Diagnostic(
+            tool="tsc",
+            severity=_sev(m.group("sev")),
+            file=m.group("file"),
+            line=int(m.group("l1") or m.group("l2")),
+            column=int(m.group("c1") or m.group("c2")),
+            code=m.group("code"),
+            message=m.group("msg").strip(),
+        )
+        for line in text.splitlines()
+        if (m := _TSC.match(line.strip())) is not None
+    )
 
 
 # --- pyright -----------------------------------------------------------------
