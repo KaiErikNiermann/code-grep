@@ -206,6 +206,20 @@ _NAMESPACE_MACRO: Final = re.compile(
 # (.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md).
 _LINKAGE_BEFORE_TYPEDEF: Final = re.compile(r'\bextern\s+"C(?:\+\+)?"\s+(?=typedef\b)')
 
+# A macro that declares a local, written with a storage class in a function body
+# (`static EIGEN_DECLARE_CONST_Packet4f(half, 0.5f);`, the kernel's
+# `static DEFINE_RATELIMIT_STATE(rs, ...);`), has no type for tree-sitter to
+# read, and a run of them made Eigen's `plog` swallow the next five functions.
+# The name starts with an upper-case word and `_`, as macros are named, so
+# `static Foo(x);` (a C++ local declared in parentheses) is left alone. Only
+# an indented line is matched, so a file-scope `static DEFINE_MUTEX(m);`
+# keeps its parse; the specifiers are blanked to their width, leaving a call.
+_STATIC_MACRO_DECLARATION: Final = re.compile(
+    r"^[ \t]+((?:(?:static|const|constexpr|thread_local)[ \t]+)+)"
+    r"(?=[A-Z][A-Z0-9]*_[A-Za-z0-9_]*[ \t]*\([^;\n]*\)[ \t]*;)",
+    re.MULTILINE,
+)
+
 # ast-grep's outline `language` value -> its `--lang` name, for the C family.
 _C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
 
@@ -1084,10 +1098,13 @@ def _outline_records(out: str) -> list[JsonValue]:
 
 def _without_statement_macros(source: str, *, regions: bool = True) -> str:
     """`source` with `_STATEMENT_MACROS` expanded, a namespace's visibility macro
-    blanked, region macro lines as `;`, and `extern "C"` blanked before a typedef,
-    each padded to its own width."""
+    and a local macro declaration's `static` blanked, region macro lines as `;`,
+    and `extern "C"` blanked before a typedef, each padded to its own width."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
     expanded = _NAMESPACE_MACRO.sub(
+        lambda m: m[0][: m.start(1) - m.start()] + " " * len(m[1]), expanded
+    )
+    expanded = _STATIC_MACRO_DECLARATION.sub(
         lambda m: m[0][: m.start(1) - m.start()] + " " * len(m[1]), expanded
     )
     if not regions:

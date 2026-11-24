@@ -1989,6 +1989,32 @@ class TestIssue49DeclarationResolvesToBody:
         assert header in out.splitlines()[0]
 
 
+# --- 45. A run of `static MACRO(args);` locals makes a function swallow the next ones -
+STATIC_MACRO_CPP = FIXTURES / "c_family" / "static_macro.cpp"
+
+
+class TestIssue45StaticMacroLocals:
+    def test_functions_after_macro_locals_are_listed(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        o = _outline(STATIC_MACRO_CPP)
+        assert [(s.raw_kind, s.name, s.span.start, s.span.end) for s in o.symbols] == [
+            # A file-scope `static DEFINE_MUTEX(...)` keeps the parse it had.
+            ("variable", "file_lock", 1, 1),
+            ("function", "first", 3, 7),
+            # `static Foo(z);` is a C++ local declared in parentheses, not a macro.
+            ("function", "second", 9, 12),
+            ("function", "third", 14, 14),
+        ]
+
+    def test_rewrite_keeps_columns(self) -> None:
+        src = STATIC_MACRO_CPP.read_text()
+        out = astgrep._without_statement_macros(src)  # pyright: ignore[reportPrivateUsage]
+        assert [len(line) for line in out.splitlines()] == [len(line) for line in src.splitlines()]
+        assert "  static Foo(z);" in out
+        assert "static DEFINE_MUTEX(file_lock);" in out
+        assert "  static EIGEN" not in out
+
+
 class TestCachedFile:
     def test_content_names_the_file_and_it_is_written_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
