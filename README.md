@@ -17,6 +17,8 @@ directory the running code was loaded from, so a stale copy shows up there.
 
 Requires `ast-grep` and `ripgrep` on PATH. compix (`.cx`) is read through a grammar that cg vendors and compiles with `cc` into `~/.cache/codegrep/` on first use, which needs ast-grep 0.51 or later and a C compiler; without one, every other language still works.
 
+OCaml (`.ml`, `.mli`), GDScript (`.gd`), CSS and Svelte components are outlined with the tree-sitter grammars installed as Python dependencies, since ast-grep has no grammar (OCaml, GDScript) or no outline rules (CSS) for them; `cg ast` works on CSS and refuses OCaml and GDScript.
+
 ## The five commands
 
 | Command | Replaces | Why |
@@ -41,7 +43,7 @@ cg show src/codegrep/cli.py:88           # the definition containing line 88
 cg find 'TargetError' --lang python      # hits annotated with enclosing fn
 cg find 'Target|Excerpt' src/            # alternation is `a|b` -- Rust regex, not BRE
 cg ast 'except: $$$' --lang python       # bare excepts, structurally
-cargo build 2>&1 | cg errors             # normalised diagnostics
+cargo build 2>&1 | cg errors             # normalised diagnostics; exit 1 if any error
 pnpm tsc 2>&1 | cg errors --no-warnings
 ```
 

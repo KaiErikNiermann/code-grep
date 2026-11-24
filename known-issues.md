@@ -865,7 +865,10 @@ exit=0
 
 Why it matters: kind filters (`--kind`) silently include or drop these symbols.
 
-## 35. `cg errors` exits 0 when it reports errors
+## ~~35. `cg errors` exits 0 when it reports errors~~
+
+**Fixed** in `84d83a4`. `cg errors` exits 1 when it reports at least one error (with `--json` too, and after `--no-warnings`), 0 when it reports only warnings and notes or nothing, and 2 on a usage error, as linters do; `--help` says so. Chosen over grep's convention (0 on a match) because the command reports problems rather than matches, and `cmd 2>&1 | cg errors && next` should stop on a broken build.
+
 
 Seen 2026-11-04 while fixing 31, cg 0.1.0:
 
@@ -992,7 +995,10 @@ ast-grep skips an empty file and a file that is not UTF-8 (CPython's Latin-1 tes
 
 **Severity:** high. Every libstdc++ header uses these macros, as do GLib, Qt and most C libraries with `extern "C"` guards.
 
-## 45. In Eigen's MSA `MathFunctions.h`, a function body full of declaration macros is listed as a function named `(Packet4f)`
+## ~~45. In Eigen's MSA `MathFunctions.h`, a function body full of declaration macros is listed as a function named `(Packet4f)`~~
+
+**Fixed** in `2ed5449`. The trigger was the `static` before each `EIGEN_DECLARE_CONST_Packet4f(name, value);` local, not the `EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS` specifier: a minimal repro is two `static FOO_CONST(a, 1);` lines in one function, which made it swallow the next function. `_STATIC_MACRO_DECLARATION` in `src/codegrep/astgrep.py` blanks the storage specifiers before an indented `UPPER_Name(...);` to their width, leaving a call statement; a file-scope `static DEFINE_MUTEX(m);` and a C++ local `static Foo(x);` are untouched. The file now lists its 7 functions. On 1,504 C/C++ files (Eigen, FreeBSD `bin/`, basalt, CPython) only 3 files changed against the commit before, each for the better (AltiVec `PacketMath.h` lists 4 functions instead of 18 leaked locals and macro calls; `TypeCasting.h` gains 8 items); CPython is unchanged.
+
 
 Seen 2026-11-04 by the sweep, cg 0.1.0, on Eigen's `Eigen/src/Core/arch/MSA/MathFunctions.h` (vendored in basalt-headers):
 
@@ -1010,7 +1016,10 @@ Line 37 is `EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet4f plog<Pa
 
 Why it matters: the functions in that range are missing, and the one listed has a junk name.
 
-## 46. `cg outline` and `cg show` cannot read OCaml at all
+## ~~46. `cg outline` and `cg show` cannot read OCaml at all~~
+
+**Fixed** in `aadde6f`. `src/codegrep/ocaml.py` outlines `.ml` and `.mli` with tree-sitter-ocaml through py-tree-sitter (the wheel hides the symbol ast-grep's `customLanguages` would load), as `gdscript.py` reads GDScript: `let` bindings, `val`, `external`, types with constructors and record fields, exceptions, modules and functors with their items, module types, classes with methods and instance variables. `cg outline`, `cg show` and `cg find`'s enclosing symbol work, with or without `--lang ocaml`; `cg ast` still refuses OCaml, and a `.mll`/`.mly` file says ocamllex and Menhir sources cannot be outlined instead of suggesting `--lang`. Over 319 OCaml files (OTT, Forester, CompCert and others): 6,860 items, no parse failures; the 8 files with no items define nothing (`include`, `open`, `let () =`).
+
 
 Seen 2026-11-11, scoping a backend in the OTT repository (an OCaml project, `src/*.ml`):
 
@@ -1027,7 +1036,10 @@ The first error suggests `--lang`, which then fails too. Only `cg find` works on
 
 Why it matters: the first message sends the user down a dead end, and an OCaml project gets none of outline, show or enclosing-symbol annotations.
 
-## 47. `cg outline` on a CSS file reports "no symbols found" with exit 0
+## ~~47. `cg outline` on a CSS file reports "no symbols found" with exit 0~~
+
+**Fixed** in `c2ca8c0`. `src/codegrep/css.py` outlines CSS with tree-sitter-css: each rule under its selectors, each block at-rule under its prelude (`@layer base`, `@media (min-width: 40rem)`, `@theme`), custom properties as variables, keyframe selectors as members, nested to any depth. ast-grep's outline rules could not do it, since they name an item after one captured node. `cg show F@'@layer base'` and `cg show F@--gap` work; `cg ast --lang css` still goes to ast-grep. On the issue's `base.css`, the `@layer base` block lists its rules and its `@media` block. Over 2,740 local stylesheets: 173,302 items, 3 misnamed by tree-sitter-css's missing Media Queries 4 range syntax (`.upstream-issues/tree-sitter-css-media-range-syntax-with-calc-misparsed-2026-11-24.md`).
+
 
 Seen 2026-11-13 in ninja-keys `docs/src/styles/base.css` (112 lines: an `@layer base` block holding about 15 rules and an `@media` block):
 
@@ -1080,7 +1092,10 @@ The outline has both the prototype (line 130) and the 71-line definition (635-70
 
 Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-24.
 
-## 50. `cg errors` reports "No diagnostics" and exits 0 for xenon's complexity failures
+## ~~50. `cg errors` reports "No diagnostics" and exits 0 for xenon's complexity failures~~
+
+**Fixed** in `c104d2e`. `parse_xenon` in `src/codegrep/diagnostics.py` reads block, module and average infractions in both of xenon 0.9.3's forms (with and without `--paths-in-front`); a block keeps its file and line and its rank becomes the code (`rank-C`). It is auto-detected and selectable with `--tool xenon`.
+
 
 Seen 2026-11-24 when this repository's own pre-push gate failed at the xenon step:
 

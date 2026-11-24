@@ -132,9 +132,11 @@ poetry run pyright 2>&1 | cg errors
 just build 2>&1 | cg errors --context      # + the code at each location
 ```
 
-Parses cargo/rustc, tsc, pyright, ruff, gcc/clang, OCaml/dune, pytest and
-eslint, auto-detecting which are present — **several at once in one log**, which
-no single `grep` can do. Output is `severity file:line:col code message`.
+Parses cargo/rustc, tsc, pyright, ruff, gcc/clang, OCaml/dune, pytest, eslint
+and xenon, auto-detecting which are present — **several at once in one log**,
+which no single `grep` can do. Output is `severity file:line:col code message`.
+Exits 1 when it reports an error, 0 for warnings only or a clean log, so
+`cargo build 2>&1 | cg errors && deploy` deploys only a clean build.
 
 ## Then hand off to the LSP
 
@@ -205,11 +207,15 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
 
 - **`ast-grep`/`rg` not on PATH** — `cg` fails loudly with the install command.
   Do not fall back to grep silently; install the binary.
-- **OCaml** — ast-grep has no OCaml grammar. `cg outline`/`cg ast` refuse with a
-  message saying so; use `cg find --lang ocaml`, which is ripgrep and works fine.
-- **GDScript (`.gd`)** — outlined by tree-sitter-gdscript, not ast-grep, so
-  `cg outline`, `cg show` and `cg find` work, but `cg ast` refuses it. Do not
-  pass `--lang python` for a `.gd` file: it parses two lines and drops the rest.
+- **OCaml (`.ml`, `.mli`), GDScript (`.gd`)** — outlined by tree-sitter-ocaml
+  and tree-sitter-gdscript, not ast-grep, so `cg outline`, `cg show` and
+  `cg find` work, but `cg ast` refuses them. Do not pass `--lang python` for a
+  `.gd` file: it parses two lines and drops the rest. ocamllex and Menhir
+  sources (`.mll`, `.mly`) are not outlined; use `cg find` on them.
+- **CSS** — outlined by tree-sitter-css: each rule under its selectors, each
+  at-rule under its prelude (`@layer base`, `@media (...)`), custom properties
+  (`--gap`) as variables, nested to any depth. `cg show F@'@layer base'` and
+  `cg show F@--gap` work; `cg ast --lang css` goes to ast-grep as usual.
 - **Haskell, `.tree`, and other grammars without outline rules** — `cg find`
   still works, hits just come back with `-` for the enclosing symbol, and
   `cg outline` returns nothing. That is a tooling limit, not an empty file.
