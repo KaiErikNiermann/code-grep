@@ -15,11 +15,11 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from itertools import chain
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import Final, NamedTuple, Protocol
 
 from codegrep import cdecl, compix, gdscript, jsonio, redscript, ripgrep, svelte
 from codegrep.cachefile import cached_text
@@ -205,7 +205,6 @@ _NAMESPACE_MACRO: Final = re.compile(
 # blanked to its width, leaving a plain typedef
 # (.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md).
 _LINKAGE_BEFORE_TYPEDEF: Final = re.compile(r'\bextern\s+"C(?:\+\+)?"\s+(?=typedef\b)')
-
 # A macro that declares a local, written with a storage class in a function body
 # (`static EIGEN_DECLARE_CONST_Packet4f(half, 0.5f);`, the kernel's
 # `static DEFINE_RATELIMIT_STATE(rs, ...);`), has no type for tree-sitter to
@@ -419,16 +418,19 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     it is passed through rather than overridden.
     """
     check_paths(paths)
-    own = (*_gdscript_outlines(paths, lang), *_svelte_outlines(paths, lang))
+    own = (
+        *(o for reader in _OWN_READERS for o in _own_outlines(reader, paths, lang)),
+        *_svelte_outlines(paths, lang),
+    )
     paths = tuple(p for p in paths if not (Path(p).is_file() and _read_here(p, lang)))
-    if not paths or lang in (gdscript.LANG, svelte.LANG):
+    if not paths or lang in (*(r.lang for r in _OWN_READERS), svelte.LANG):
         return own
     return (*_astgrep_outlines(paths, lang), *own)
 
 
 def _read_here(path: str, lang: str | None) -> bool:
     """Whether a file is outlined by a module of cg's own rather than by ast-grep."""
-    return gdscript.is_gdscript(path, lang) or svelte.is_svelte(path, lang)
+    return any(r.is_mine(path, lang) for r in _OWN_READERS) or svelte.is_svelte(path, lang)
 
 
 def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]:
@@ -453,26 +455,46 @@ def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]
     return outlines
 
 
-def _gdscript_outlines(paths: tuple[str, ...], lang: str | None) -> tuple[Outline, ...]:
-    """Outlines of the GDScript among `paths`, which ast-grep cannot parse.
+class _Outliner(Protocol):
+    def __call__(self, path: str, *, members: bool = True) -> Outline: ...
 
-    A file is GDScript by its `.gd` name or `--lang gdscript`; a directory is
-    walked for `.gd` files the way ripgrep walks it, and outlined without members,
+
+class _OwnReader(NamedTuple):
+    """A language cg outlines with py-tree-sitter because ast-grep has no grammar for it."""
+
+    lang: str
+    extensions: frozenset[str]
+    is_mine: Callable[[str, str | None], bool]
+    outline: _Outliner
+
+
+_OWN_READERS: Final = (
+    _OwnReader(gdscript.LANG, gdscript.EXTENSIONS, gdscript.is_gdscript, gdscript.outline),
+)
+
+
+def _own_outlines(
+    reader: _OwnReader, paths: tuple[str, ...], lang: str | None
+) -> tuple[Outline, ...]:
+    """Outlines of the files among `paths` that `reader` reads instead of ast-grep.
+
+    A file is the reader's by its extension or by `--lang`; a directory is walked
+    for those extensions the way ripgrep walks it, and outlined without members,
     as ast-grep outlines a directory.
     """
-    if lang not in (None, gdscript.LANG):
+    if lang not in (None, reader.lang):
         return ()
-    files = [p for p in paths if Path(p).is_file() and gdscript.is_gdscript(p, lang)]
+    files = [p for p in paths if Path(p).is_file() and reader.is_mine(p, lang)]
     dirs = tuple(p for p in paths if Path(p).is_dir())
-    globs = tuple(f"*{ext}" for ext in sorted(gdscript.EXTENSIONS))
+    globs = tuple(f"*{ext}" for ext in sorted(reader.extensions))
     return (
-        *(gdscript.outline(p) for p in files),
-        *(gdscript.outline(p, members=False) for p in ripgrep.files(dirs, globs)),
+        *(reader.outline(p) for p in files),
+        *(reader.outline(p, members=False) for p in ripgrep.files(dirs, globs)),
     )
 
 
 def _svelte_outlines(paths: tuple[str, ...], lang: str | None) -> tuple[Outline, ...]:
-    """Outlines of the Svelte components among `paths`, found as `_gdscript_outlines` finds GDScript."""
+    """Outlines of the Svelte components among `paths`, found as `_own_outlines` finds its files."""
     files = [p for p in paths if Path(p).is_file() and svelte.is_svelte(p, lang)]
     dirs = tuple(p for p in paths if Path(p).is_dir()) if lang in (None, svelte.LANG) else ()
     globs = tuple(f"*{ext}" for ext in sorted(svelte.EXTENSIONS))

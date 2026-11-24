@@ -22,7 +22,8 @@ from typing import Final, NamedTuple
 import tree_sitter_gdscript
 from tree_sitter import Language, Node, Parser
 
-from codegrep.models import Outline, Span, Symbol, SymbolKind
+from codegrep.models import Outline, Symbol, SymbolKind
+from codegrep.tsnode import SourceLines, text
 
 EXTENSIONS: Final = frozenset({".gd"})
 LANG: Final = "gdscript"
@@ -69,7 +70,7 @@ def is_gdscript(path: str, lang: str | None = None) -> bool:
 def outline(path: str, *, members: bool = True) -> Outline:
     """Outline of one GDScript file; `members=False` for a directory's top-level view."""
     source = Path(path).read_bytes()
-    file = _File(path, source.decode("utf-8", errors="replace").splitlines())
+    file = _File(SourceLines(path, source))
     tree = _parser().parse(source)
     root = tree.root_node
     symbols = tuple(file.symbols(root.named_children, in_class=False))
@@ -79,9 +80,8 @@ def outline(path: str, *, members: bool = True) -> Outline:
 
 
 class _File:
-    def __init__(self, path: str, lines: list[str]) -> None:
-        self.path = path
-        self.lines = lines
+    def __init__(self, src: SourceLines) -> None:
+        self.src = src
 
     def symbols(self, nodes: list[Node], *, in_class: bool) -> Iterator[Symbol]:
         for node in nodes:
@@ -117,42 +117,24 @@ class _File:
     ) -> Symbol:
         name = name_node or node.child_by_field_name("name")
         # `func _init()` is a constructor_definition, which has no name node.
-        text = _text(name) if name is not None else "_init"
+        label = text(name) if name is not None else "_init"
         anchor = name or node
         line = anchor.start_point.row + 1
         return Symbol(
-            name=text,
+            name=label,
             kind=kind.kind,
             raw_kind=kind.raw,
-            span=self._span(node),
-            signature=self._line(line).strip(),
-            file=self.path,
+            span=self.src.span(node),
+            signature=self.src.line(line).strip(),
+            file=self.src.path,
             name_line=line,
-            name_column=self._column(anchor) if name is not None else self._init_column(line),
+            name_column=self.src.column(anchor) if name is not None else self._init_column(line),
             members=members,
         )
 
-    def _span(self, node: Node) -> Span:
-        start = node.start_point.row + 1
-        # A node that ends at column 0 ended on the line before: its last newline.
-        end = node.end_point.row + (0 if node.end_point.column == 0 else 1)
-        return Span(start=start, end=max(start, end))
-
-    def _line(self, line_1: int) -> str:
-        return self.lines[line_1 - 1] if 0 < line_1 <= len(self.lines) else ""
-
     def _init_column(self, line_1: int) -> int:
-        return self._line(line_1).find("_init") + 1 or 1
-
-    def _column(self, node: Node) -> int:
-        """1-indexed character column of `node`; tree-sitter counts bytes."""
-        prefix = self._line(node.start_point.row + 1).encode()[: node.start_point.column]
-        return len(prefix.decode("utf-8", errors="replace")) + 1
+        return self.src.line(line_1).find("_init") + 1 or 1
 
 
 def _first_named(node: Node) -> Node | None:
     return node.named_children[0] if node.named_children else None
-
-
-def _text(node: Node) -> str:
-    return (node.text or b"").decode("utf-8", errors="replace")

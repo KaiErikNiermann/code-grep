@@ -1,0 +1,39 @@
+"""Line and column arithmetic for the outliners that read a file with py-tree-sitter.
+
+tree-sitter counts rows from 0 and columns in bytes; an outline counts lines from
+1 and columns in characters. `SourceLines` converts one to the other for the
+file a tree was parsed from.
+"""
+
+from __future__ import annotations
+
+from tree_sitter import Node
+
+from codegrep.models import Span
+
+
+class SourceLines:
+    def __init__(self, path: str, source: bytes) -> None:
+        self.path = path
+        self.lines = source.decode("utf-8", errors="replace").splitlines()
+
+    def span(self, start: Node, end: Node | None = None) -> Span:
+        """Lines from `start`'s first to `end`'s last (`end` defaults to `start`)."""
+        last_node = end or start
+        first = start.start_point.row + 1
+        # A node that ends at column 0 ended on the line before: its last newline.
+        last = last_node.end_point.row + (0 if last_node.end_point.column == 0 else 1)
+        return Span(start=first, end=max(first, last))
+
+    def line(self, line_1: int) -> str:
+        return self.lines[line_1 - 1] if 0 < line_1 <= len(self.lines) else ""
+
+    def column(self, node: Node) -> int:
+        """1-indexed character column of `node`; tree-sitter counts bytes."""
+        prefix = self.line(node.start_point.row + 1).encode()[: node.start_point.column]
+        return len(prefix.decode("utf-8", errors="replace")) + 1
+
+
+def text(node: Node) -> str:
+    """`node`'s source, with each run of whitespace collapsed to one space."""
+    return " ".join((node.text or b"").decode("utf-8", errors="replace").split())
