@@ -329,3 +329,32 @@ def test_task6_templated_member_declarations_are_methods(
         ("W", "constructor"),
         ("m", "method"),
     }
+
+
+# --- TASK-7. `T (min)()` was a field, or named with its parentheses ---------------
+
+
+def test_task7_a_parenthesised_function_name_is_a_function(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    _need(has_ast_grep, "ast-grep")
+    f = tmp_path / "t.hpp"
+    f.write_text(
+        "struct L {\n"
+        "  static int (min)() { return 0; }\n"
+        "  static int (max)();\n"
+        "  int (*cb)(int);\n"
+        "};\n"
+        "template <typename T> struct M {\n"
+        "  static T (lo)();\n"
+        "  template <class U> static auto (check)(U) -> int;\n"
+        "};\n"
+        "int (top)(void) { return 0; }\n"
+    )
+    outline = astgrep.outline_of(str(f))
+    assert outline is not None
+    got = {(s.name, s.raw_kind) for s in outline.flat()}
+    assert {("min", "method"), ("max", "method"), ("lo", "method"), ("check", "method")} <= got
+    assert ("cb", "field") in got
+    assert ("top", "function") in got
+    assert not any(name.startswith("(") for name, _ in got)

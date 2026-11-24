@@ -288,6 +288,9 @@ _SHEBANG_LANG: Final[dict[str, str]] = {
 # `int (*get_handler(int k))(int)`, by its whole parenthesized declarator; the
 # identifier inside it is the name.
 _PAREN_DECLARATOR_NAME: Final = re.compile(r"^[(\s*&]+([A-Za-z_]\w*)\s*\(")
+# `T (min)()`: a function's own name in parentheses, written so a function-like
+# `min` macro does not expand there. Unlike `(*cb)` it is no pointer, so a function.
+_PARENTHESISED_NAME: Final = re.compile(r"^\(\s*([A-Za-z_]\w*)\s*\)$")
 
 # `name() {` and `function name {`/`function name() {` both start a definition.
 _SHELL_FN_NAME: Final = re.compile(r"(?:function\s+)?([^\s(){]+)")
@@ -432,7 +435,7 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     name = jsonio.get_str(raw, "name")
     if "\n" in name:
         name = cdecl.one_line(name)
-    if paren := _PAREN_DECLARATOR_NAME.match(name):
+    if paren := _PAREN_DECLARATOR_NAME.match(name) or _PARENTHESISED_NAME.match(name):
         name = paren[1]
     raw_kind = jsonio.get_str(raw, "symbolType", "other")
     # ast-grep allows no `type` symbol type; the Scala and Haskell rules use this.
@@ -927,6 +930,8 @@ def _cpp_members(item: JsonObject, source: bytes) -> JsonObject:
 def _cpp_method_by_name(member: JsonObject, cls: str) -> JsonObject | None:
     """`member` as the method its name shows it is, or None when the name does not settle it."""
     kind, name = jsonio.get_str(member, "symbolType"), jsonio.get_str(member, "name")
+    if kind in ("method", "constructor") and (plain := _PARENTHESISED_NAME.match(name)):
+        return {**member, "symbolType": "method", "name": plain[1]}
     # The default rules take every in-class `declaration` for a constructor, and a
     # templated member declaration (`template <class T> void f(T);`) is one.
     if kind == "constructor" and name.lstrip("~") != cls:
