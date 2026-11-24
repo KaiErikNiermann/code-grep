@@ -141,6 +141,8 @@ def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> li
         *chain.from_iterable(("--glob", g) for g in globs),
         "--regexp",
         pattern,
+        # A path that starts with `-` is a path, not one of rg's flags.
+        "--",
         *(paths or (".",)),
     ]
 

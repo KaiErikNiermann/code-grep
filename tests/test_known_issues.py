@@ -2191,6 +2191,39 @@ class TestIssue47Css:
         assert "22:3  rule .grid" in out
 
 
+# --- 51. A path that starts with `-` is read as a flag ------------------------------
+
+
+class TestIssue51DashPaths:
+    @pytest.mark.parametrize(
+        ("args", "expect"),
+        [
+            (["find", "hello", "--", "-u.py"], "1:5  fn hello"),
+            (["outline", "--", "-u.py"], "fn     hello  [1-2]"),
+            (["outline", "--", "--pre=x.py"], "class  K"),
+            (["ast", "return $X", "--lang", "python", "--", "-u.py"], "2:5  fn hello"),
+            (["outline", "."], "--pre=x.py"),
+        ],
+    )
+    def test_dash_paths_are_paths(
+        self,
+        args: list[str],
+        expect: str,
+        tmp_path: Path,
+        has_ast_grep: bool,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep and has_rg, "ast-grep and rg")
+        (tmp_path / "-u.py").write_text("def hello():\n    return 1\n")
+        (tmp_path / "--pre=x.py").write_text("class K:\n    pass\n")
+        monkeypatch.chdir(tmp_path)
+        code, out, err = _cg(args, monkeypatch, capsys)
+        assert (code, err) == (0, "")
+        assert expect in out
+
+
 class TestCachedFile:
     def test_content_names_the_file_and_it_is_written_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

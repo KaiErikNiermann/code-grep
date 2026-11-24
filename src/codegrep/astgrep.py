@@ -442,7 +442,7 @@ def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]
     items_mode = ["--items", "exports"] if any(Path(p).is_dir() for p in paths) else []
     outlines = [
         _outline_of_record(jsonio.obj(r), items_mode, explicit_lang=lang is not None)
-        for r in _outline_records(_run([*args, *paths]))
+        for r in _outline_records(_run([*args, "--", *paths]))
     ]
     # ast-grep silently skips a file whose name does not tell it the language, so
     # a file named explicitly but missing from the result was never parsed at all.
@@ -1164,7 +1164,18 @@ def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...
     check_paths(paths)
     _check_language(lang)
     out = _run(
-        ["run", "--pattern", pattern, "--lang", lang, "--json=stream", "--color", "never", *paths]
+        [
+            "run",
+            "--pattern",
+            pattern,
+            "--lang",
+            lang,
+            "--json=stream",
+            "--color",
+            "never",
+            "--",
+            *paths,
+        ]
     )
     hits: list[Hit] = []
     for raw_line in out.splitlines():
