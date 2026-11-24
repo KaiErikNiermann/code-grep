@@ -38,7 +38,14 @@ SKIP_PARTS = frozenset(
     | {"__pycache__", ".scratch"}
 )
 MAX_BYTES = 400_000
-OCAML_OPERATOR = re.compile(r"\([^()\s]+\)")
+# `( * )` keeps its spaces, since `(*` opens an OCaml comment; `( @ )` is often written so too.
+OCAML_OPERATOR = re.compile(r"\( ?[^()\s]+ ?\)")
+# A TypeScript computed member key (`[OptionalProps]`) and a Rust `impl Trait for ()`.
+BRACKETED_BY_LANGUAGE = {
+    ".ts": re.compile(r"\[[\w.]+\]"),
+    ".tsx": re.compile(r"\[[\w.]+\]"),
+    ".rs": re.compile(r"\(.*\)"),
+}
 # One `cg` call that takes longer than this is reported as a problem, not waited on.
 CG_TIMEOUT_S = 120
 
@@ -69,9 +76,15 @@ def _walk(symbols: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _bracketed_by_design(path: Path, name: str) -> bool:
-    """An OCaml operator binding (`(+++)`) or a CSS selector (`[hidden]`, `:is(a, b)`)."""
+    """An OCaml operator binding (`(+++)`), a CSS selector (`[hidden]`, `:is(a, b)`), or a
+    name in `BRACKETED_BY_LANGUAGE`."""
     ocaml_operator = path.suffix in {".ml", ".mli"} and OCAML_OPERATOR.fullmatch(name) is not None
-    return ocaml_operator or path.suffix == ".css"
+    by_language = (form := BRACKETED_BY_LANGUAGE.get(path.suffix)) is not None
+    return (
+        ocaml_operator
+        or path.suffix == ".css"
+        or (by_language and form.fullmatch(name) is not None)
+    )
 
 
 def _symbol_problems(path: Path, s: dict[str, Any], lines: list[str]) -> list[Problem]:
@@ -91,7 +104,18 @@ def _symbol_problems(path: Path, s: dict[str, Any], lines: list[str]) -> list[Pr
 
 
 def _name_at(name: str, at: str) -> bool:
-    """Whether the text from the name's column starts with the name or its last component."""
+    """Whether the text from the name's column starts with the name or its last component.
+
+    A CSS selector list is named in full but written over several lines, so only
+    its first selector is on the name line; an at-rule prelude may span lines too.
+    """
+    if ", " in name and at.startswith(name.split(", ", 1)[0]):
+        return True
+    # A CSS at-rule prelude is named with its whitespace runs collapsed, and may
+    # go on past the name line.
+    collapsed = " ".join(at.split())
+    if " " in name and collapsed and (collapsed.startswith(name) or name.startswith(collapsed)):
+        return True
     bare = without_template_args(name)
     last = bare.replace("::", "\0").replace(".", "\0").rsplit("\0", 1)[-1]
     return not last or any(at.startswith(n) for n in (last, bare, name))
