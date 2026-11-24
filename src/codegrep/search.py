@@ -9,7 +9,6 @@ enclosing definition and LSP-ready coordinates.
 
 from __future__ import annotations
 
-import functools
 import logging
 import re
 import subprocess
@@ -17,10 +16,10 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from itertools import chain
-from pathlib import Path
 from typing import Final, Literal
 
 from codegrep import astgrep, jsonio, ripgrep
+from codegrep.lines import cached_lines
 from codegrep.models import ContextLine, Hit, Outline, Symbol
 from codegrep.paths import check_paths
 
@@ -256,7 +255,7 @@ def _enclosing(hit: Hit, outline: Outline) -> Symbol | None:
         start: int | None = hit.line
     else:
         starts = frozenset(s.span.start for s in outline.flat())
-        start = _decorator_start(_file_lines(hit.file), hit.line, starts)
+        start = _decorator_start(cached_lines(hit.file), hit.line, starts)
     if start is None or (inner is not None and inner.span.start == start):
         return inner
     return outline.following(hit.line, within=inner) or inner
@@ -285,14 +284,6 @@ def _decorator_start(lines: tuple[str, ...], line: int, starts: frozenset[int]) 
         if n in starts:
             return None
     return None
-
-
-@functools.cache
-def _file_lines(file: str) -> tuple[str, ...]:
-    try:
-        return tuple(Path(file).read_text(errors="replace").splitlines())
-    except OSError:
-        return ()
 
 
 def _safe_outline(file: str) -> Outline | None:

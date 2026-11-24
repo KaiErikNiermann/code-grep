@@ -20,6 +20,7 @@ import tree_sitter_svelte
 from tree_sitter import Language, Node, Parser
 
 from codegrep.models import Span, Symbol, SymbolKind
+from codegrep.tsnode import SourceLines
 
 EXTENSIONS: Final = frozenset({".svelte"})
 LANG: Final = "svelte"
@@ -55,11 +56,11 @@ def parse(path: str) -> Component:
     source = Path(path).read_bytes()
     root = _parser().parse(source).root_node
     scripts = [n for n in root.named_children if n.type == "script_element"]
-    lines = source.split(b"\n")
+    src = SourceLines(path, source)
     return Component(
         script_lang="typescript" if any(_is_ts(s) for s in scripts) else "javascript",
         scripts=tuple(r for s in scripts if (r := _body(s)) is not None),
-        snippets=tuple(_snippets(root, path, lines)),
+        snippets=tuple(_snippets(root, src)),
     )
 
 
@@ -83,7 +84,7 @@ def _body(script: Node) -> tuple[int, int] | None:
     return (raw.start_byte, raw.end_byte) if raw is not None else None
 
 
-def _snippets(node: Node, path: str, lines: list[bytes]) -> Iterator[Symbol]:
+def _snippets(node: Node, src: SourceLines) -> Iterator[Symbol]:
     """Every `{#snippet}` under `node`; one nested in another is that one's member.
 
     A snippet is often passed to a child component, so it sits inside an element,
@@ -91,25 +92,22 @@ def _snippets(node: Node, path: str, lines: list[bytes]) -> Iterator[Symbol]:
     """
     for child in node.named_children:
         if child.type == "snippet_statement":
-            yield _snippet(child, path, lines)
+            yield _snippet(child, src)
         else:
-            yield from _snippets(child, path, lines)
+            yield from _snippets(child, src)
 
 
-def _snippet(node: Node, path: str, lines: list[bytes]) -> Symbol:
+def _snippet(node: Node, src: SourceLines) -> Symbol:
     start = node.named_children[0]
     name = next((c for c in start.named_children if c.type == "snippet_name"), start)
-    row, col = name.start_point
-    # tree-sitter's column counts bytes; the outline's counts characters.
-    column = len(lines[row][:col].decode(errors="replace")) + 1
     return Symbol(
         name=_text(name),
         kind=SymbolKind.FUNCTION,
         raw_kind="snippet",
         span=Span(start=node.start_point[0] + 1, end=node.end_point[0] + 1),
         signature=_text(start).split("\n", 1)[0].strip(),
-        file=path,
-        name_line=row + 1,
-        name_column=column,
-        members=tuple(_snippets(node, path, lines)),
+        file=src.path,
+        name_line=name.start_point.row + 1,
+        name_column=src.column(name),
+        members=tuple(_snippets(node, src)),
     )

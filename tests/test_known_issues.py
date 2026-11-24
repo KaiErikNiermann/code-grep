@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep, cachefile, cdecl, compix, redscript, search
+from codegrep import astgrep, cachefile, cdecl, compix, lines, redscript, search
 from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Hit, Outline, Span
@@ -2222,6 +2222,47 @@ class TestIssue51DashPaths:
         code, out, err = _cg(args, monkeypatch, capsys)
         assert (code, err) == (0, "")
         assert expect in out
+
+
+# --- 52. A form feed shifts every later line by one -------------------------------
+
+
+class TestIssue52LineNumbering:
+    def test_split_lines_counts_only_newlines(self) -> None:
+        src = "a\n\x0c\x0b\x1c\u2028b\r\nc\rd\n".encode()
+        assert lines.split_lines(src) == ("a", "\x0c\x0b\x1c\u2028b", "c\rd")
+        assert lines.split_lines(b"") == ()
+        assert lines.split_lines(b"x") == ("x",)
+
+    def test_show_prints_the_definition_after_a_form_feed(
+        self,
+        tmp_path: Path,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        c = tmp_path / "f.c"
+        c.write_bytes(b"int a(void) { return 1; }\n/* \x0c */\nint b(void) {\n  return 2;\n}\n")
+        code, out, _ = _cg(["show", f"{c}@b"], monkeypatch, capsys)
+        assert code == 0
+        assert out.splitlines()[1:] == ["3| int b(void) {", "4|   return 2;", "5| }"]
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("f.ml", b"let a = 1\n(* \x0c *)\nlet b = 2\n"),
+            ("f.gd", b"var a = 1\n# \x0c\nvar b = 2\n"),
+            ("f.css", b"a { color: red; }\n/* \x0c */\nb { color: red; }\n"),
+        ],
+    )
+    def test_tree_sitter_readers_take_signatures_from_the_right_line(
+        self, name: str, text: bytes, tmp_path: Path
+    ) -> None:
+        f = tmp_path / name
+        f.write_bytes(text)
+        last = _outline(f).symbols[-1]
+        assert (last.name_line, last.signature[:1]) == (3, text.split(b"\n")[2][:1].decode())
 
 
 class TestCachedFile:

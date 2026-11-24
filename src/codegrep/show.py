@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final
 
 from codegrep import astgrep, cdecl
+from codegrep.lines import read_lines
 from codegrep.models import Outline, Span, Symbol, SymbolKind
 
 # FILE:LINE, FILE@SYMBOL, or bare FILE. The line form matches `grep -n` output
@@ -284,7 +285,7 @@ def resolve(
     path = Path(target.file)
     if not path.is_file():
         raise TargetError(f"no such file: {target.file}")
-    src = tuple(path.read_text(errors="replace").splitlines())
+    src = read_lines(path)
     n = len(src)
     outline = _safe_outline(path, lang)
 

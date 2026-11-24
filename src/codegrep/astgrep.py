@@ -24,6 +24,7 @@ from typing import Final, NamedTuple, Protocol
 from codegrep import cdecl, compix, css, gdscript, jsonio, ocaml, redscript, ripgrep, svelte
 from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
+from codegrep.lines import cached_lines
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
 
@@ -326,14 +327,6 @@ def _run(args: list[str], *, stdin: str | None = None) -> str:
     return proc.stdout
 
 
-@functools.lru_cache(maxsize=512)
-def _lines(file: str) -> tuple[str, ...]:
-    try:
-        return tuple(Path(file).read_text(errors="replace").splitlines())
-    except OSError:
-        return ()
-
-
 # What follows a name where it is being defined rather than used as a type, tag
 # or receiver: `f(`, `T<`, `Foo {`, `Foo:`, `x =`, `S;`, or the end of the line.
 _DEFINES_NAME: Final = re.compile(r"\s*(?:[(<{:=;]|$)")
@@ -375,7 +368,7 @@ def _name_matches(file: str, span: Span, name: str) -> Iterator[tuple[int, re.Ma
     pattern = re.compile(r"(?<![\w$\"'`])" + re.escape(name) + r"(?![\w$\"'`])")
     return (
         (line_1, m)
-        for line_1, text in enumerate(_lines(file)[span.start - 1 : span.end], span.start)
+        for line_1, text in enumerate(cached_lines(file)[span.start - 1 : span.end], span.start)
         for m in pattern.finditer(text)
     )
 
@@ -760,7 +753,7 @@ def _with_source_signatures(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...]:
     return tuple(
         replace(
             s,
-            signature=(_lines(s.file)[s.name_line - 1 : s.name_line] or ("",))[0].strip(),
+            signature=(cached_lines(s.file)[s.name_line - 1 : s.name_line] or ("",))[0].strip(),
             members=_with_source_signatures(s.members),
         )
         for s in symbols
@@ -1089,7 +1082,7 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
                 kind=SymbolKind.FUNCTION,
                 raw_kind="function",
                 span=span,
-                signature=(_lines(file)[start_line - 1 : start_line] or ("",))[0].strip(),
+                signature=(cached_lines(file)[start_line - 1 : start_line] or ("",))[0].strip(),
                 file=file,
                 name_line=name_line,
                 name_column=name_column,

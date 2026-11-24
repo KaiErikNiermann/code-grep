@@ -15,7 +15,10 @@ from codegrep.models import Span
 class SourceLines:
     def __init__(self, path: str, source: bytes) -> None:
         self.path = path
-        self.lines = source.decode("utf-8", errors="replace").splitlines()
+        # Split where tree-sitter counts a row, at `\n` only: `str.splitlines` also
+        # breaks at a form feed, `\x1c`-`\x1e`, `\x85` and U+2028, which shifted every
+        # later line's signature and column.
+        self._raw = source.split(b"\n")
 
     def span(self, start: Node, end: Node | None = None) -> Span:
         """Lines from `start`'s first to `end`'s last (`end` defaults to `start`)."""
@@ -26,12 +29,15 @@ class SourceLines:
         return Span(start=first, end=max(first, last))
 
     def line(self, line_1: int) -> str:
-        return self.lines[line_1 - 1] if 0 < line_1 <= len(self.lines) else ""
+        """Line `line_1` (1-indexed) as text, without its line ending."""
+        raw = self._raw[line_1 - 1] if 0 < line_1 <= len(self._raw) else b""
+        return raw.decode("utf-8", errors="replace").removesuffix("\r")
 
     def column(self, node: Node) -> int:
         """1-indexed character column of `node`; tree-sitter counts bytes."""
-        prefix = self.line(node.start_point.row + 1).encode()[: node.start_point.column]
-        return len(prefix.decode("utf-8", errors="replace")) + 1
+        row, col = node.start_point
+        raw = self._raw[row] if row < len(self._raw) else b""
+        return len(raw[:col].decode("utf-8", errors="replace")) + 1
 
 
 def text(node: Node) -> str:

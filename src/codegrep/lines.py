@@ -1,0 +1,38 @@
+"""A source file's lines, numbered the way ast-grep, ripgrep and tree-sitter number them.
+
+All three start a new line at `\n` only. `str.splitlines` also breaks at a form
+feed, `\v`, `\x1c`-`\x1e`, `\x85`, U+2028 and U+2029, and `Path.read_text`
+turns a lone `\r` into a line break, so a file with one form feed (GNU-style C
+puts one between pages) printed every later definition one line early.
+"""
+
+from __future__ import annotations
+
+import functools
+from pathlib import Path
+
+
+def split_lines(source: bytes) -> tuple[str, ...]:
+    """`source` split at `\\n`, each line decoded and without its `\\r`.
+
+    A final line ending does not start another line, as `splitlines` has it.
+    """
+    raw = source.split(b"\n")
+    if raw and not raw[-1]:
+        raw.pop()
+    return tuple(r.decode("utf-8", errors="replace").removesuffix("\r") for r in raw)
+
+
+def read_lines(path: str | Path) -> tuple[str, ...]:
+    """The lines of the file at `path`, as `split_lines` splits them."""
+    return split_lines(Path(path).read_bytes())
+
+
+@functools.lru_cache(maxsize=512)
+def cached_lines(file: str) -> tuple[str, ...]:
+    """`read_lines(file)`, remembered for the last 512 files, and `()` for one that
+    cannot be read: for annotating many hits in the same few files."""
+    try:
+        return read_lines(file)
+    except OSError:
+        return ()
