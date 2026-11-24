@@ -41,6 +41,7 @@ _ABBREV: dict[str, str] = {
     "field": "field",
     "enumMember": "field",
     "object": "impl",
+    "exception": "exn",
 }
 
 

@@ -21,7 +21,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple, Protocol
 
-from codegrep import cdecl, compix, gdscript, jsonio, redscript, ripgrep, svelte
+from codegrep import cdecl, compix, gdscript, jsonio, ocaml, redscript, ripgrep, svelte
 from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
@@ -79,9 +79,9 @@ _EXT_LANG: Final[dict[str, str]] = {
     ".hs": "haskell",
     ".java": "java",
     ".rb": "ruby",
-    # .ml/.mli are deliberately absent: ast-grep 0.45 has no OCaml grammar, so
-    # inferring "ocaml" here would only surface a confusing binary-level error.
-    # `cg find --lang ocaml` still works -- that path is ripgrep, not ast-grep.
+    # Outlined by `ocaml` with tree-sitter-ocaml; ast-grep has no OCaml grammar.
+    ".ml": ocaml.LANG,
+    ".mli": ocaml.LANG,
     ".lua": "lua",
     ".ex": "elixir",
     ".exs": "elixir",
@@ -111,7 +111,7 @@ _EXT_LANG: Final[dict[str, str]] = {
 
 # Languages ast-grep cannot parse at all, checked before shelling out so the
 # error names the limitation instead of surfacing a raw clap parse failure.
-UNSUPPORTED: Final[frozenset[str]] = frozenset({"ocaml", gdscript.LANG, svelte.LANG})
+UNSUPPORTED: Final[frozenset[str]] = frozenset({ocaml.LANG, gdscript.LANG, svelte.LANG})
 
 # Languages ast-grep parses but has no `outline` extraction rules for: patterns
 # and search work, structure does not. Reported so a caller can explain an
@@ -470,6 +470,7 @@ class _OwnReader(NamedTuple):
 
 _OWN_READERS: Final = (
     _OwnReader(gdscript.LANG, gdscript.EXTENSIONS, gdscript.is_gdscript, gdscript.outline),
+    _OwnReader(ocaml.LANG, ocaml.EXTENSIONS, ocaml.is_ocaml, ocaml.outline),
 )
 
 
@@ -940,6 +941,11 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
     # ast-grep also skips a file that is not UTF-8 (a Latin-1 test module); read
     # with replacement characters, as `_lines` reads it, its lines still match.
     _check_language(guessed)
+    if guessed is None and Path(path).suffix.lower() in ocaml.GENERATOR_EXTENSIONS:
+        raise UnparseableFileError(
+            f"cannot outline {path}: ocamllex and Menhir sources mix their own grammar "
+            f"with OCaml, and no grammar reads them. Use `cg find PATTERN {path}` instead."
+        )
     if guessed is None or (source := _source(path) or _source_replacing(path)) is None:
         raise UnparseableFileError(
             f"cannot outline {path}: ast-grep does not recognise its language. "

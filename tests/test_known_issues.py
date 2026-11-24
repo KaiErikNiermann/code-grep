@@ -19,7 +19,7 @@ import pytest
 from codegrep import astgrep, cachefile, cdecl, compix, redscript, search
 from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
-from codegrep.models import Hit, Outline
+from codegrep.models import Hit, Outline, Span
 from codegrep.search import SearchOptions
 from codegrep.show import parse_target
 
@@ -593,7 +593,8 @@ class TestIssue20ShowLang:
         assert code == 0
         assert "language not recognised, pass --lang" in out
 
-    @pytest.mark.parametrize("lang", ["bogus", "ocaml"])
+    # "ocaml" was the second case until issue 46: OCaml is now outlined, not refused.
+    @pytest.mark.parametrize("lang", ["bogus"])
     def test_a_bad_lang_is_an_error_not_a_guessed_window(
         self,
         lang: str,
@@ -2013,6 +2014,109 @@ class TestIssue45StaticMacroLocals:
         assert "  static Foo(z);" in out
         assert "static DEFINE_MUTEX(file_lock);" in out
         assert "  static EIGEN" not in out
+
+
+# --- 46. OCaml cannot be outlined or shown ----------------------------------------
+OCAML = FIXTURES / "ocaml"
+
+
+class TestIssue46OCaml:
+    def test_implementation_outline(self) -> None:
+        o = _outline(OCAML / "items.ml")
+        assert o.language == "OCaml"
+        rows = [(s.raw_kind, s.name, s.name_line, s.name_column) for s in o.symbols]
+        assert rows == [
+            ("variable", "x", 2, 5),
+            ("function", "f", 3, 9),
+            ("function", "g", 3, 23),  # `and g`
+            ("function", "(+++)", 4, 5),
+            # `let () =` and `let _ =` bind nothing; a tuple binds each name.
+            ("variable", "p", 7, 6),
+            ("variable", "q", 7, 9),
+            ("type", "t", 8, 6),
+            ("type", "r", 9, 5),
+            ("type", "box", 10, 9),
+            ("exception", "Oops", 11, 11),
+            ("function", "len", 12, 10),
+            ("module", "M", 13, 8),
+            ("interface", "S", 18, 13),
+            ("module", "F", 22, 8),
+            ("module", "A", 23, 8),
+            ("class", "point", 24, 7),
+            ("variable", "name", 28, 10),
+        ]
+
+    def test_members(self) -> None:
+        by_name = {s.name: s for s in _outline(OCAML / "items.ml").symbols}
+        assert [(m.raw_kind, m.name) for m in by_name["t"].members] == [
+            ("enumMember", "A"),
+            ("enumMember", "B"),
+        ]
+        assert [m.name for m in by_name["r"].members] == ["name", "n"]
+        assert [m.name for m in by_name["M"].members] == ["inner", "u", "N"]
+        assert [m.name for m in by_name["M"].members[2].members] == ["deep"]
+        assert [m.name for m in by_name["S"].members] == ["v", "w"]
+        assert [(m.raw_kind, m.name) for m in by_name["point"].members] == [
+            ("field", "px"),
+            ("method", "get"),
+        ]
+        assert by_name["M"].span == Span(13, 17)
+
+    def test_interface_outline(self) -> None:
+        o = _outline(OCAML / "items.mli")
+        assert [(s.raw_kind, s.name) for s in o.flat()] == [
+            ("variable", "x"),
+            ("function", "f"),
+            ("type", "t"),
+            ("enumMember", "A"),
+            ("enumMember", "B"),
+            ("module", "M"),
+            ("variable", "inner"),
+            ("interface", "S"),
+            ("variable", "v"),
+            ("exception", "Oops"),
+            ("function", "len"),
+        ]
+
+    def test_cli_outline_show_find_and_lang(
+        self, has_rg: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _need(has_rg, "rg")
+        ml = OCAML / "items.ml"
+        code, out, _ = _cg(["show", f"{ml}@M"], monkeypatch, capsys)
+        assert code == 0
+        assert out.splitlines()[0].endswith("items.ml:13-17  mod M (definition of M, 5 lines)")
+        code, out, _ = _cg(["show", f"{ml}:17"], monkeypatch, capsys)  # `end` of M
+        assert code == 0
+        assert "enclosing module M" in out.splitlines()[0]
+        code, out, _ = _cg(["find", "--lang", "ocaml", "px", str(OCAML)], monkeypatch, capsys)
+        assert code == 0
+        # Each hit names its innermost definition: the instance variable, the method.
+        assert "25:15  field px" in out
+        assert "26:16  fn get" in out
+        code, out, _ = _cg(["outline", "--lang", "ocaml", str(ml)], monkeypatch, capsys)
+        assert code == 0
+        assert "31 symbol(s)" in out  # 17 top-level items and their members
+        # A directory lists the top level only, as for every other language.
+        code, out, _ = _cg(["outline", str(OCAML)], monkeypatch, capsys)
+        assert code == 0
+        assert "deep" not in out
+        assert "items.mli" in out
+
+    def test_lexer_and_parser_sources_say_why(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, _, err = _cg(["outline", str(OCAML / "lexer.mll")], monkeypatch, capsys)
+        assert code == 2
+        assert "ocamllex and Menhir" in err
+        assert "--lang" not in err
+
+    def test_structural_search_still_refuses(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, _, err = _cg(["ast", "let $X = 1", str(OCAML / "items.ml")], monkeypatch, capsys)
+        assert code == 2
+        assert "no ocaml grammar" in err
 
 
 class TestCachedFile:

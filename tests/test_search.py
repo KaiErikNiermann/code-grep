@@ -313,8 +313,8 @@ class TestLanguageDetection:
             ("a.py", "python"),
             ("a.rs", "rust"),
             ("a.tsx", "tsx"),
-            # OCaml has no ast-grep grammar, so it must NOT be inferred here.
-            ("a.mli", None),
+            # OCaml is outlined with tree-sitter-ocaml, not ast-grep (issue 46).
+            ("a.mli", "ocaml"),
             ("a.hs", "haskell"),
             ("a.zzz", None),
         ],
@@ -340,14 +340,10 @@ class TestFailLoud:
             search.find("anything", ("definitely/not/here/",), SearchOptions())
 
     def test_unsupported_language_names_the_limitation(self, tmp_path: Path) -> None:
+        # OCaml outlines (issue 46), but structural search still needs ast-grep.
+        (tmp_path / "a.ml").write_text("let x = 1\n")
         with pytest.raises(astgrep.UnsupportedLanguageError, match="no ocaml grammar"):
-            astgrep.outline((str(tmp_path),), lang="ocaml")
-
-    def test_ocaml_is_not_inferred_from_extension(self) -> None:
-        # ast-grep 0.45 has no OCaml grammar; inferring it would only produce a
-        # confusing binary-level error downstream.
-        assert astgrep.language_for(Path("a.ml")) is None
-        assert astgrep.language_for(Path("a.mli")) is None
+            astgrep.search("let $X = 1", (str(tmp_path),), lang="ocaml")
 
     def test_outline_of_degrades_to_none_instead_of_raising(self) -> None:
         # `cg find` annotation must never fail a search over an unparseable file.
