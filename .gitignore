@@ -8,3 +8,4 @@ dist/
 # Session-local state from the remember plugin, not project content.
 .remember/
 .scratch/
+LOG.md
