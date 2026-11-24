@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep, cachefile, cdecl, compix, lines, redscript, search
+from codegrep import astgrep, cachefile, cdecl, compix, lines, redscript, ripgrep, search
 from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Hit, Outline, Span
@@ -130,6 +130,18 @@ class TestIssue1FindPaths:
         _need(has_rg, "rg")
         with pytest.raises(RuntimeError, match="ripgrep failed"):
             search.raw_hits("free_function", (str(locked),), SearchOptions())
+
+    @pytest.mark.usefixtures("locked")
+    def test_file_walk_past_an_unreadable_subdirectory_warns(
+        self, tree: Path, has_rg: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The same shape in `rg --files` (directory outlines of GDScript, OCaml, CSS
+        # and Svelte): exit 2 with output was taken as success, with no word.
+        _need(has_rg, "rg")
+        with caplog.at_level(logging.WARNING, logger="codegrep"):
+            files = ripgrep.files((str(tree),), ("*.py",))
+        assert files
+        assert any("Permission denied" in r.getMessage() for r in caplog.records)
 
 
 # --- 2. BRE habits get a hint, and only when they should -------------------------

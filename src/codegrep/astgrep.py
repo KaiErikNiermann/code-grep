@@ -27,6 +27,7 @@ from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.lines import cached_lines
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
+from codegrep.tool_exit import check_exit
 
 TIMEOUT_S: Final = 120
 
@@ -321,9 +322,8 @@ def _run(args: list[str], *, stdin: str | None = None) -> str:
         timeout=TIMEOUT_S,
         check=False,
     )
-    # ast-grep exits non-zero when a search finds nothing; that is not an error.
-    if proc.returncode not in (0, 1) and not proc.stdout.strip():
-        raise RuntimeError(f"ast-grep {' '.join(args)} failed: {proc.stderr.strip()}")
+    # ast-grep exits 1 when a search finds nothing; that is not an error.
+    check_exit(proc, f"ast-grep {' '.join(args)}", partial=bool(proc.stdout.strip()))
     return proc.stdout
 
 

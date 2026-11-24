@@ -11,6 +11,8 @@ import shutil
 import subprocess
 from typing import Final
 
+from codegrep.tool_exit import check_exit
+
 TIMEOUT_S: Final = 120
 
 
@@ -38,7 +40,6 @@ def files(dirs: tuple[str, ...], globs: tuple[str, ...]) -> tuple[str, ...]:
         timeout=TIMEOUT_S,
         check=False,
     )
-    # rg exits 1 when nothing matched; 2 with output means some paths were unreadable.
-    if proc.returncode not in (0, 1) and not proc.stdout:
-        raise RuntimeError(f"rg --files failed: {proc.stderr.strip()}")
+    # rg exits 2 with output when some paths were unreadable: keep the rest, and say so.
+    check_exit(proc, "rg --files", partial=bool(proc.stdout))
     return tuple(proc.stdout.splitlines())
