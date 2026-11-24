@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -25,7 +24,7 @@ import tree_sitter_ocaml
 from tree_sitter import Language, Node, Parser
 
 from codegrep.models import Outline, Symbol, SymbolKind
-from codegrep.tsnode import SourceLines, text
+from codegrep.tsnode import SourceLines, outline_of, text
 
 LANG: Final = "ocaml"
 LANGUAGE_NAME: Final = "OCaml"
@@ -67,22 +66,13 @@ def _parser(interface: bool) -> Parser:
     return Parser(Language(lang))
 
 
-def is_ocaml(path: str, lang: str | None = None) -> bool:
-    """Whether `path` is outlined here: named `--lang ocaml`, or a `.ml`/`.mli` with no `--lang`."""
-    if lang is not None:
-        return lang == LANG
-    return Path(path).suffix.lower() in EXTENSIONS
-
-
 def outline(path: str, *, members: bool = True) -> Outline:
     """Outline of one OCaml file; `members=False` for a directory's top-level view."""
     source = Path(path).read_bytes()
     tree = _parser(Path(path).suffix.lower() == ".mli").parse(source)
     file = _File(SourceLines(path, source))
     symbols = tuple(file.items(tree.root_node))
-    if not members:
-        symbols = tuple(replace(s, members=()) for s in symbols)
-    return Outline(file=path, language=LANGUAGE_NAME, symbols=symbols)
+    return outline_of(path, LANGUAGE_NAME, symbols, members=members)
 
 
 class _File:

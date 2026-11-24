@@ -15,7 +15,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from itertools import chain
 from pathlib import Path
@@ -457,15 +457,20 @@ class _OwnReader(NamedTuple):
 
     lang: str
     extensions: frozenset[str]
-    is_mine: Callable[[str, str | None], bool]
     outline: _Outliner
+
+    def is_mine(self, path: str, lang: str | None) -> bool:
+        """Named with this reader's `--lang`, or, with no `--lang`, one of its extensions."""
+        return (
+            lang == self.lang if lang is not None else Path(path).suffix.lower() in self.extensions
+        )
 
 
 _OWN_READERS: Final = (
-    _OwnReader(gdscript.LANG, gdscript.EXTENSIONS, gdscript.is_gdscript, gdscript.outline),
-    _OwnReader(ocaml.LANG, ocaml.EXTENSIONS, ocaml.is_ocaml, ocaml.outline),
+    _OwnReader(gdscript.LANG, gdscript.EXTENSIONS, gdscript.outline),
+    _OwnReader(ocaml.LANG, ocaml.EXTENSIONS, ocaml.outline),
     # ast-grep parses CSS, for `cg ast`, but has no outline rules for it.
-    _OwnReader(css.LANG, css.EXTENSIONS, css.is_css, css.outline),
+    _OwnReader(css.LANG, css.EXTENSIONS, css.outline),
 )
 
 

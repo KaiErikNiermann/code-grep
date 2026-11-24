@@ -7,9 +7,11 @@ file a tree was parsed from.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from tree_sitter import Node
 
-from codegrep.models import Span
+from codegrep.models import Outline, Span, Symbol
 
 
 class SourceLines:
@@ -43,3 +45,10 @@ class SourceLines:
 def text(node: Node) -> str:
     """`node`'s source, with each run of whitespace collapsed to one space."""
     return " ".join((node.text or b"").decode("utf-8", errors="replace").split())
+
+
+def outline_of(path: str, language: str, symbols: tuple[Symbol, ...], *, members: bool) -> Outline:
+    """A file's outline; `members=False` keeps only the top level, as for a directory."""
+    if not members:
+        symbols = tuple(replace(s, members=()) for s in symbols)
+    return Outline(file=path, language=language, symbols=symbols)

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -25,7 +24,7 @@ import tree_sitter_css
 from tree_sitter import Language, Node, Parser
 
 from codegrep.models import Outline, Symbol, SymbolKind
-from codegrep.tsnode import SourceLines, text
+from codegrep.tsnode import SourceLines, outline_of, text
 
 LANG: Final = "css"
 LANGUAGE_NAME: Final = "Css"
@@ -48,21 +47,12 @@ def _parser() -> Parser:
     return Parser(Language(tree_sitter_css.language()))
 
 
-def is_css(path: str, lang: str | None = None) -> bool:
-    """Whether `path` is outlined here: named `--lang css`, or a `.css` with no `--lang`."""
-    if lang is not None:
-        return lang == LANG
-    return Path(path).suffix.lower() in EXTENSIONS
-
-
 def outline(path: str, *, members: bool = True) -> Outline:
     """Outline of one stylesheet; `members=False` for a directory's top-level view."""
     source = Path(path).read_bytes()
     src = SourceLines(path, source)
     symbols = tuple(_items(src, _parser().parse(source).root_node))
-    if not members:
-        symbols = tuple(replace(s, members=()) for s in symbols)
-    return Outline(file=path, language=LANGUAGE_NAME, symbols=symbols)
+    return outline_of(path, LANGUAGE_NAME, symbols, members=members)
 
 
 def _items(src: SourceLines, container: Node) -> Iterator[Symbol]:

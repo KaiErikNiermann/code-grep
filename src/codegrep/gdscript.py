@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -23,7 +22,7 @@ import tree_sitter_gdscript
 from tree_sitter import Language, Node, Parser
 
 from codegrep.models import Outline, Symbol, SymbolKind
-from codegrep.tsnode import SourceLines, text
+from codegrep.tsnode import SourceLines, outline_of, text
 
 EXTENSIONS: Final = frozenset({".gd"})
 LANG: Final = "gdscript"
@@ -60,13 +59,6 @@ def _parser() -> Parser:
     return Parser(Language(tree_sitter_gdscript.language()))
 
 
-def is_gdscript(path: str, lang: str | None = None) -> bool:
-    """Whether `path` is outlined here: named `--lang gdscript`, or a `.gd` with no `--lang`."""
-    if lang is not None:
-        return lang == LANG
-    return Path(path).suffix.lower() in EXTENSIONS
-
-
 def outline(path: str, *, members: bool = True) -> Outline:
     """Outline of one GDScript file; `members=False` for a directory's top-level view."""
     source = Path(path).read_bytes()
@@ -74,9 +66,7 @@ def outline(path: str, *, members: bool = True) -> Outline:
     tree = _parser().parse(source)
     root = tree.root_node
     symbols = tuple(file.symbols(root.named_children, in_class=False))
-    if not members:
-        symbols = tuple(replace(s, members=()) for s in symbols)
-    return Outline(file=path, language=LANGUAGE_NAME, symbols=symbols)
+    return outline_of(path, LANGUAGE_NAME, symbols, members=members)
 
 
 class _File:
