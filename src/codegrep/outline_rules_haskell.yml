@@ -1,0 +1,93 @@
+# Outline rules for Haskell, which ast-grep (0.51) parses but has no outline
+# rules for: without them every Haskell file outlined to "no symbols found"
+# (TASK-1). Passed with `--outline-rules`.
+#
+# A binding's type signature and each of its equations are separate
+# declarations, so these rules list one item per line; `astgrep._merged_equations`
+# folds a run of one name into one item spanning all of them. Operators are
+# named without their parentheses (`<+>`), whether defined prefix or infix. An
+# instance is named for its class and type (`Area Shape`). A type synonym is a
+# `typeParameter`, which `astgrep.py` lists as a type.
+id: cg-haskell-function
+language: Haskell
+role: item
+symbolType: function
+rule:
+  all:
+    - any: [{kind: function}, {kind: signature}]
+    - any:
+        - has: {field: name, any: [{kind: variable, pattern: $NAME}, {kind: prefix_id, has: {kind: operator, pattern: $NAME}}]}
+        - has: {kind: infix, has: {field: operator, pattern: $NAME}}
+  inside: {kind: declarations, inside: {kind: haskell}}
+name: $NAME
+isExported: true
+---
+id: cg-haskell-bind
+language: Haskell
+role: item
+symbolType: variable
+rule:
+  kind: bind
+  has: {field: name, kind: variable, pattern: $NAME}
+  inside: {kind: declarations, inside: {kind: haskell}}
+name: $NAME
+isExported: true
+---
+id: cg-haskell-data
+language: Haskell
+role: item
+symbolType: struct
+rule:
+  any: [{kind: data_type}, {kind: newtype}]
+  has: {field: name, pattern: $NAME}
+  inside: {kind: declarations, inside: {kind: haskell}}
+name: $NAME
+isExported: true
+---
+id: cg-haskell-type
+language: Haskell
+role: item
+symbolType: typeParameter
+rule:
+  kind: type_synonym
+  has: {field: name, pattern: $NAME}
+  inside: {kind: declarations, inside: {kind: haskell}}
+name: $NAME
+isExported: true
+---
+id: cg-haskell-class
+language: Haskell
+role: item
+symbolType: interface
+rule:
+  kind: class
+  has: {field: name, pattern: $NAME}
+  inside: {kind: declarations, inside: {kind: haskell}}
+name: $NAME
+isExported: true
+---
+id: cg-haskell-instance
+language: Haskell
+role: item
+symbolType: object
+rule:
+  kind: instance
+  has: {field: name, pattern: $CLASS}
+  all: [{has: {field: patterns, pattern: $TYPE}}]
+  inside: {kind: declarations, inside: {kind: haskell}}
+name: $CLASS $TYPE
+isExported: true
+---
+id: cg-haskell-member
+language: Haskell
+role: member
+parentRuleIds: [cg-haskell-class, cg-haskell-instance]
+symbolType: method
+rule:
+  all:
+    - any: [{kind: function}, {kind: signature}]
+    - any:
+        - has: {field: name, any: [{kind: variable, pattern: $NAME}, {kind: prefix_id, has: {kind: operator, pattern: $NAME}}]}
+        - has: {kind: infix, has: {field: operator, pattern: $NAME}}
+name: $NAME
+isPublic: true

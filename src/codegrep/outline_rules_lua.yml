@@ -1,0 +1,41 @@
+# Outline rules for Lua, which ast-grep (0.51) has none for: without them every
+# Lua file outlined to "no symbols found" (TASK-1). Passed with `--outline-rules`.
+#
+# Top-level functions keep the name as written (`greet`, `M.run`, `M:method`),
+# as do functions assigned to a name (`M.handler = function() end`,
+# `local cb = function() end`); a top-level `local` that holds anything else is
+# a variable. Nested functions stay out, as in the other languages.
+id: cg-lua-function
+language: Lua
+role: item
+symbolType: function
+rule:
+  kind: function_declaration
+  has: {field: name, pattern: $NAME}
+  inside: {kind: chunk}
+name: $NAME
+isExported: true
+---
+id: cg-lua-function-value
+language: Lua
+role: item
+symbolType: function
+rule:
+  kind: assignment_statement
+  has: {kind: variable_list, has: {field: name, pattern: $NAME}}
+  all: [{has: {kind: expression_list, has: {field: value, kind: function_definition}}}]
+  inside: {kind: chunk, stopBy: {kind: block}}
+name: $NAME
+isExported: true
+---
+id: cg-lua-variable
+language: Lua
+role: item
+symbolType: variable
+rule:
+  kind: assignment_statement
+  has: {kind: variable_list, has: {field: name, kind: identifier, pattern: $NAME}}
+  not: {has: {kind: expression_list, has: {field: value, kind: function_definition}}}
+  inside: {kind: variable_declaration, inside: {kind: chunk}}
+name: $NAME
+isExported: false

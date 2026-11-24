@@ -51,32 +51,14 @@ SNIPPETS: dict[str, tuple[str, str, str]] = {
     "svelte": (".svelte", '<script lang="ts">\nfunction greet() {}\n</script>\n', "greet"),
 }
 
-# Data and markup: mapped so `--lang` and `cg find --lang` know them, outlined to
-# nothing by design.
-NO_OUTLINE: frozenset[str] = frozenset({"html", "json", "yaml"})
-
-# Mapped, but ast-grep's outline has no rules for them: TASK-1 on the board.
-NO_OUTLINE_YET: frozenset[str] = frozenset({"elixir", "haskell", "lua", "scala"})
-
 MAPPED: frozenset[str] = frozenset(astgrep.extension_globs())
 
 
 def test_every_mapped_language_has_a_case() -> None:
-    assert set(SNIPPETS) | NO_OUTLINE == MAPPED
+    assert set(SNIPPETS) | astgrep.NO_OUTLINE == MAPPED
 
 
-@pytest.mark.parametrize(
-    "lang",
-    [
-        pytest.param(
-            lang,
-            marks=pytest.mark.xfail(
-                lang in NO_OUTLINE_YET, reason="TASK-1: no outline rules", strict=True
-            ),
-        )
-        for lang in sorted(SNIPPETS)
-    ],
-)
+@pytest.mark.parametrize("lang", sorted(SNIPPETS))
 def test_every_mapped_language_outlines_a_function(
     lang: str, tmp_path: Path, has_ast_grep: bool
 ) -> None:

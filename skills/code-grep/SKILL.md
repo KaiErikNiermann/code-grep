@@ -216,9 +216,16 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
   at-rule under its prelude (`@layer base`, `@media (...)`), custom properties
   (`--gap`) as variables, nested to any depth. `cg show F@'@layer base'` and
   `cg show F@--gap` work; `cg ast --lang css` goes to ast-grep as usual.
-- **Haskell, `.tree`, and other grammars without outline rules** — `cg find`
-  still works, hits just come back with `-` for the enclosing symbol, and
-  `cg outline` returns nothing. That is a tooling limit, not an empty file.
+- **Lua, Elixir, Scala and Haskell** — outlined through cg's own ast-grep
+  rules (ast-grep 0.51 has none for them). Lua functions keep their table
+  name (`M.run`, `M:method`), and `cg show F@run` finds `M.run`. A Haskell
+  binding's type signature and all its equations are one item, so
+  `cg show F@greet` prints all of them; an instance is named `Class Type`.
+- **YAML, JSON and HTML** — mapped (so `cg find --lang yaml` scopes to them)
+  but not outlined: `cg outline` on one exits 2 saying so, and `cg show
+  F@name` says why it cannot resolve; read them with `cg show F:LINE`.
+- **`.tree` and other files of no mapped language** — `cg find` still works,
+  hits just come back with `-` for the enclosing symbol.
 - **A path that does not exist** — fails with `error: no such path`, exit 2, in
   every subcommand. Neither back end does this on its own: ast-grep exits 0 and
   ripgrep still prints an empty JSON summary, so `cg` checks the path up front.

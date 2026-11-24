@@ -1,0 +1,81 @@
+# Outline rules for Elixir, which ast-grep (0.51) has none for: without them every
+# Elixir file outlined to "no symbols found" (TASK-1). Passed with `--outline-rules`.
+#
+# Elixir definitions are macro calls: `defmodule`, `defprotocol` and `defimpl`
+# are modules, and the `def` family inside one are its methods (public unless
+# the `p` form), named from their first argument with or without parentheses or
+# a `when` guard. A `def` outside any module (an .exs script) is a function. A
+# nested module is listed as a member; its own functions are not.
+id: cg-elixir-module
+language: Elixir
+role: item
+symbolType: module
+rule:
+  kind: call
+  has: {field: target, regex: ^(defmodule|defprotocol|defimpl)$}
+  all: [{has: {kind: arguments, has: {nthChild: 1, kind: alias, pattern: $NAME}}}]
+  inside: {kind: source}
+name: $NAME
+isExported: true
+---
+id: cg-elixir-function
+language: Elixir
+role: item
+symbolType: function
+rule:
+  kind: call
+  has: {field: target, regex: ^(def|defp|defmacro|defmacrop|defguard|defguardp|defdelegate|defn|defnp)$}
+  all:
+    - has:
+        kind: arguments
+        has:
+          nthChild: 1
+          any:
+            - {kind: identifier, pattern: $NAME}
+            - {kind: call, has: {field: target, pattern: $NAME}}
+            - kind: binary_operator
+              has:
+                field: left
+                any:
+                  - {kind: identifier, pattern: $NAME}
+                  - {kind: call, has: {field: target, pattern: $NAME}}
+  inside: {kind: source}
+name: $NAME
+isExported: true
+---
+id: cg-elixir-member-function
+language: Elixir
+role: member
+parentRuleIds: [cg-elixir-module]
+symbolType: method
+rule:
+  kind: call
+  has: {field: target, regex: ^(def|defp|defmacro|defmacrop|defguard|defguardp|defdelegate|defn|defnp)$}
+  all:
+    - has:
+        kind: arguments
+        has:
+          nthChild: 1
+          any:
+            - {kind: identifier, pattern: $NAME}
+            - {kind: call, has: {field: target, pattern: $NAME}}
+            - kind: binary_operator
+              has:
+                field: left
+                any:
+                  - {kind: identifier, pattern: $NAME}
+                  - {kind: call, has: {field: target, pattern: $NAME}}
+isPublic: {has: {field: target, regex: ^(def|defmacro|defguard|defdelegate|defn)$}}
+name: $NAME
+---
+id: cg-elixir-member-module
+language: Elixir
+role: member
+parentRuleIds: [cg-elixir-module]
+symbolType: module
+rule:
+  kind: call
+  has: {field: target, regex: ^(defmodule|defprotocol|defimpl)$}
+  all: [{has: {kind: arguments, has: {nthChild: 1, kind: alias, pattern: $NAME}}}]
+name: $NAME
+isPublic: true

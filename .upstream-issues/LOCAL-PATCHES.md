@@ -13,3 +13,4 @@
 | `cg-cpp-pointer-member-method` in `src/codegrep/outline_rules.yml`; `_cpp_members` / `_cpp_member` in `src/codegrep/astgrep.py` | ast-grep, no issue filed | `ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md` |
 | `_LINKAGE_BEFORE_TYPEDEF` in `src/codegrep/astgrep.py` | tree-sitter-c, no issue filed | `tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md` |
 | `compix.config()` / `compix.outline_rules()` in `src/codegrep/compix.py` (the flag and the rules are passed only when the grammar is built) | ast-grep, no issue filed | `ast-grep-outline-rules-for-ignored-custom-language-fail-opaquely-2026-11-16.md` |
+| `src/codegrep/outline_rules_{lua,elixir,scala,haskell}.yml` via `_OUTLINE_RULES`; `_merged_equations` in `src/codegrep/astgrep.py` | ast-grep, no issue filed | `ast-grep-outline-has-no-rules-for-lua-elixir-scala-haskell-2026-11-24.md` |

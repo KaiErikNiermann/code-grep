@@ -1,0 +1,121 @@
+# Outline rules for Scala 2 and 3, which ast-grep (0.51) has none for: without
+# them every Scala file outlined to "no symbols found" (TASK-1). Passed with
+# `--outline-rules`.
+#
+# Items are the definitions at the top of the file or of a `package { }` block;
+# members are the `def`, `val`, `var` and `given` definitions of a class,
+# object, trait or enum, and its nested classes. A type alias is a
+# `typeParameter`, the nearest kind ast-grep allows; `astgrep.py` lists it as a
+# type.
+id: cg-scala-class
+language: Scala
+role: item
+symbolType: class
+rule:
+  kind: class_definition
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: compilation_unit}, {kind: template_body, inside: {kind: package_clause}}]}
+name: $NAME
+isExported: true
+---
+id: cg-scala-object
+language: Scala
+role: item
+# `object` is what Rust's `impl` blocks use, and is shown as one.
+symbolType: class
+rule:
+  kind: object_definition
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: compilation_unit}, {kind: template_body, inside: {kind: package_clause}}]}
+name: $NAME
+isExported: true
+---
+id: cg-scala-trait
+language: Scala
+role: item
+symbolType: interface
+rule:
+  kind: trait_definition
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: compilation_unit}, {kind: template_body, inside: {kind: package_clause}}]}
+name: $NAME
+isExported: true
+---
+id: cg-scala-enum
+language: Scala
+role: item
+symbolType: enum
+rule:
+  kind: enum_definition
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: compilation_unit}, {kind: template_body, inside: {kind: package_clause}}]}
+name: $NAME
+isExported: true
+---
+id: cg-scala-type
+language: Scala
+role: item
+symbolType: typeParameter
+rule:
+  kind: type_definition
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: compilation_unit}, {kind: template_body, inside: {kind: package_clause}}]}
+name: $NAME
+isExported: true
+---
+id: cg-scala-function
+language: Scala
+role: item
+symbolType: function
+rule:
+  any: [{kind: function_definition}, {kind: function_declaration}]
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: compilation_unit}, {kind: template_body, inside: {kind: package_clause}}]}
+name: $NAME
+isExported: true
+---
+id: cg-scala-value
+language: Scala
+role: item
+symbolType: variable
+rule:
+  any:
+    - {any: [{kind: val_definition}, {kind: var_definition}], has: {field: pattern, kind: identifier, pattern: $NAME}}
+    - {kind: given_definition, has: {field: name, pattern: $NAME}}
+  inside: {any: [{kind: compilation_unit}, {kind: template_body, inside: {kind: package_clause}}]}
+name: $NAME
+isExported: true
+---
+id: cg-scala-member-method
+language: Scala
+role: member
+parentRuleIds: [cg-scala-class, cg-scala-object, cg-scala-trait, cg-scala-enum]
+symbolType: method
+rule:
+  any: [{kind: function_definition}, {kind: function_declaration}]
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isPublic: {not: {has: {kind: modifiers, has: {kind: access_modifier}}}}
+---
+id: cg-scala-member-field
+language: Scala
+role: member
+parentRuleIds: [cg-scala-class, cg-scala-object, cg-scala-trait, cg-scala-enum]
+symbolType: field
+rule:
+  any:
+    - {any: [{kind: val_definition}, {kind: var_definition}], has: {field: pattern, kind: identifier, pattern: $NAME}}
+    - {any: [{kind: val_declaration}, {kind: var_declaration}, {kind: given_definition}], has: {field: name, pattern: $NAME}}
+name: $NAME
+isPublic: {not: {has: {kind: modifiers, has: {kind: access_modifier}}}}
+---
+id: cg-scala-member-class
+language: Scala
+role: member
+parentRuleIds: [cg-scala-class, cg-scala-object, cg-scala-trait, cg-scala-enum]
+symbolType: class
+rule:
+  any: [{kind: class_definition}, {kind: object_definition}, {kind: trait_definition}]
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isPublic: true

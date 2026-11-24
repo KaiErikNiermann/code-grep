@@ -123,13 +123,24 @@ def extension_globs() -> dict[str, tuple[str, ...]]:
 # error names the limitation instead of surfacing a raw clap parse failure.
 UNSUPPORTED: Final[frozenset[str]] = frozenset({ocaml.LANG, gdscript.LANG, svelte.LANG})
 
-# Languages ast-grep parses but has no `outline` extraction rules for: patterns
-# and search work, structure does not. Reported so a caller can explain an
-# empty outline rather than implying the file has no definitions.
-NO_OUTLINE_RULES: Final[frozenset[str]] = frozenset({"haskell"})
+# Data and markup: mapped, so `--lang` and `cg find --lang` know them, but they
+# have no definitions to outline. Named here so `cg outline` and `cg show @name`
+# say so instead of answering "no symbols found" as for a file with none.
+NO_OUTLINE: Final[frozenset[str]] = frozenset({"html", "json", "yaml"})
 
-# Extra outline rules added on top of ast-grep's defaults; the files say what they fix.
-_OUTLINE_RULES: Final = Path(__file__).with_name("outline_rules.yml")
+
+def no_outline_language(path: str) -> str | None:
+    """The language of `path` when it is one `cg` does not outline, else None."""
+    lang = language_for(Path(path))
+    return lang if lang in NO_OUTLINE else None
+
+
+# Extra outline rules added on top of ast-grep's defaults; the files say what they
+# fix. The last four are whole languages ast-grep has no outline rules for.
+_OUTLINE_RULES: Final = tuple(
+    Path(__file__).with_name(f"outline_rules{suffix}.yml")
+    for suffix in ("", "_lua", "_elixir", "_scala", "_haskell")
+)
 
 
 class _RuleTemplate(NamedTuple):
@@ -155,7 +166,7 @@ _RULE_TEMPLATES: Final = (
 
 @functools.cache
 def _outline_args() -> tuple[str, ...]:
-    rules = (_OUTLINE_RULES, _expanded_rule_templates(), *compix.outline_rules())
+    rules = (*_OUTLINE_RULES, _expanded_rule_templates(), *compix.outline_rules())
     return (
         "outline",
         "--json=compact",
@@ -393,6 +404,8 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     if paren := _PAREN_DECLARATOR_NAME.match(name):
         name = paren[1]
     raw_kind = jsonio.get_str(raw, "symbolType", "other")
+    # ast-grep allows no `type` symbol type; the Scala and Haskell rules use this.
+    raw_kind = "type" if raw_kind == "typeParameter" else raw_kind
     span = Span(start=start_line, end=max(end_line, start_line))
     name_line, name_column = _name_position(file, span, name, jsonio.get_int(start, "column"))
     return Symbol(
@@ -527,6 +540,19 @@ def _svelte_outline(path: str, *, members: bool = True) -> Outline:
     return Outline(file=path, language=svelte.LANGUAGE_NAME, symbols=tuple(symbols))
 
 
+def _language_items(
+    path: str, language: str, items: list[JsonValue], items_mode: list[str]
+) -> list[JsonValue]:
+    """`items` after the fix-ups one language needs; each helper says what it fixes."""
+    if language == "Rust" and not items_mode:
+        return _with_module_bodies(path, items)
+    if (js_lang := _JS_FAMILY.get(language)) and (source := _source(path)) is not None:
+        return _js_family_items(items, source.encode(), js_lang)
+    if language == "Haskell":
+        return _merged_equations(items)
+    return items
+
+
 def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lang: bool) -> Outline:
     path = jsonio.get_str(entry, "path")
     language = jsonio.get_str(entry, "language")
@@ -536,17 +562,56 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
         language, items = _best_parse(
             rewritten, (language, items), items_mode, redscript_file=redscript_file
         )
-    if language == "Rust" and not items_mode:
-        items = _with_module_bodies(path, items)
-    if (js_lang := _JS_FAMILY.get(language)) and (source := _source(path)) is not None:
-        items = _js_family_items(items, source.encode(), js_lang)
-    outline = _outline_from_items(path, language, items)
+    outline = _outline_from_items(
+        path, language, _language_items(path, language, items, items_mode)
+    )
     symbols = _with_source_signatures(outline.symbols) if redscript_file else outline.symbols
     # A directory outline lists no members, as ast-grep's own does for a path, but
     # a re-parse from stdin counts as a single file and lists them.
     if rewritten and items_mode:
         symbols = tuple(replace(s, members=()) for s in symbols)
     return replace(outline, symbols=symbols)
+
+
+def _merged_equations(items: list[JsonValue]) -> list[JsonValue]:
+    """One item per Haskell binding: its type signature and every equation after it.
+
+    `greet :: String -> String` and each `greet (x:xs) = ...` clause are separate
+    declarations, so the outline rules list one item per line, all named `greet`;
+    `cg show F@greet` would then print only the signature.
+    """
+    merged: list[JsonObject] = []
+    for value in items:
+        item = jsonio.obj(value)
+        if members := jsonio.get_array(item, "members"):
+            folded: JsonValue = _merged_equations(members)
+            item = {**item, "members": folded}
+        if merged and _same_binding(merged[-1], item):
+            merged[-1] = {**merged[-1], "range": _joined_range(merged[-1], item)}
+        else:
+            merged.append(item)
+    return [*merged]
+
+
+def _same_binding(a: JsonObject, b: JsonObject) -> bool:
+    callable_kinds = ("function", "method", "variable")
+    return (
+        jsonio.get_str(a, "name") == jsonio.get_str(b, "name")
+        and jsonio.get_str(a, "symbolType") in callable_kinds
+        and jsonio.get_str(b, "symbolType") in callable_kinds
+    )
+
+
+def _joined_range(first: JsonObject, last: JsonObject) -> JsonObject:
+    """`first`'s range extended to the end of `last`'s."""
+    head, tail = jsonio.get_obj(first, "range"), jsonio.get_obj(last, "range")
+    offsets = jsonio.get_obj(head, "byteOffset")
+    end = jsonio.get_int(jsonio.get_obj(tail, "byteOffset"), "end")
+    return {
+        **head,
+        "byteOffset": {**offsets, "end": end},
+        "end": jsonio.get_obj(tail, "end"),
+    }
 
 
 _JS_FAMILY: Final[dict[str, str]] = {

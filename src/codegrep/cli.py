@@ -91,6 +91,16 @@ def main(
     _setup_logging(verbose)
 
 
+def _refuse_unoutlined(paths: list[str]) -> None:
+    """Fail when every path is a file in a language `cg` has no outline for (yaml, json, html)."""
+    langs = [astgrep.no_outline_language(p) if Path(p).is_file() else None for p in paths]
+    if paths and all(langs):
+        raise astgrep.UnsupportedLanguageError(
+            f"cg has no outline for {', '.join(sorted({str(x) for x in langs}))} files. "
+            "Read one with `cg show FILE` or `cg show FILE:LINE`, or search it with `cg find`."
+        )
+
+
 @app.command("outline")
 def outline_cmd(
     paths: Annotated[list[str], typer.Argument(help="Files or directories to outline.")],
@@ -109,6 +119,8 @@ def outline_cmd(
     the one definition you actually need.
     """
     outlines = astgrep.outline(tuple(paths), lang=lang)
+    if lang is None and not any(o.symbols for o in outlines):
+        _refuse_unoutlined(paths)
     if kind:
         wanted = set(kind)
         outlines = tuple(

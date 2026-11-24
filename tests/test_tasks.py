@@ -1,0 +1,148 @@
+"""Regression tests for bugs filed on the Backlog.md board (TASK-N), after known-issues.md closed."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from codegrep import astgrep
+from codegrep.cli import run
+from codegrep.show import TargetError, parse_target, resolve
+
+LANGS = Path(__file__).parent / "fixtures" / "outline_langs"
+
+
+def _need(flag: bool, name: str) -> None:
+    if not flag:
+        pytest.skip(f"{name} not installed")
+
+
+def _outline(name: str) -> list[tuple[str, str, int, int]]:
+    outline = astgrep.outline_of(str(LANGS / name))
+    assert outline is not None
+    return [(s.raw_kind, s.name, s.span.start, s.span.end) for s in outline.flat()]
+
+
+# --- TASK-1. Lua, Elixir, Scala and Haskell outlined to "no symbols found" ----------
+
+
+class TestTask1OutlineLanguages:
+    def test_lua_functions_by_every_naming_form(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        assert _outline("sample.lua") == [
+            ("variable", "M", 1, 1),
+            ("function", "greet", 2, 2),
+            ("function", "helper", 3, 3),
+            ("function", "M.run", 4, 4),
+            ("function", "M:method", 5, 5),
+            ("function", "M.handler", 6, 6),
+            ("function", "cb", 7, 7),
+        ]
+
+    def test_elixir_modules_and_their_defs(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        got = _outline("sample.ex")
+        assert [(k, n) for k, n, _, _ in got] == [
+            ("module", "Greeter"),
+            ("method", "greet"),
+            ("method", "helper"),
+            ("method", "m"),
+            ("module", "Inner"),
+            ("module", "Shape"),
+            ("method", "area"),
+            ("module", "Shape"),
+            ("method", "area"),  # `def area(c) when is_map(c)`: named past the guard
+            ("function", "loose"),
+        ]
+        assert ("method", "helper", 5, 7) in got
+
+    def test_scala_definitions_and_members(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        got = {(k, n) for k, n, _, _ in _outline("sample.scala")}
+        assert {
+            ("class", "Greeter"),
+            ("field", "prefix"),
+            ("method", "greet"),
+            ("interface", "Shape"),
+            ("enum", "Color"),
+            ("type", "Alias"),
+            ("function", "topLevel"),
+            ("variable", "answer"),
+            ("class", "Indented"),  # Scala 3 indentation syntax
+            ("method", "body"),
+        } <= got
+
+    def test_haskell_signature_and_equations_are_one_item(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        got = _outline("sample.hs")
+        assert ("function", "greet", 18, 19) in got
+        assert ("function", "helper", 21, 23) in got
+        assert ("function", "<+>", 25, 26) in got
+        assert ("method", "area", 15, 16) in got  # both equations of the instance method
+        assert ("type", "Alias", 9, 9) in got
+        assert ("object", "Area Shape", 14, 16) in got
+        assert [n for _, n, _, _ in got].count("greet") == 1
+
+    def test_show_reads_a_haskell_binding_whole(self, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        exc = resolve(parse_target(f"{LANGS / 'sample.hs'}@greet"))
+        assert exc.lines == ("greet :: String -> String", 'greet name = "hi " ++ name')
+
+    @pytest.mark.parametrize(("bare", "full"), [("run", "M.run"), ("method", "M:method")])
+    def test_show_finds_a_lua_function_by_its_bare_name(
+        self, bare: str, full: str, has_ast_grep: bool
+    ) -> None:
+        # The bare-name fallback knew only C++ `Scope::name`.
+        _need(has_ast_grep, "ast-grep")
+        exc = resolve(parse_target(f"{LANGS / 'sample.lua'}@{bare}"))
+        assert exc.symbol is not None
+        assert exc.symbol.name == full
+
+    def test_an_ambiguous_bare_lua_name_is_reported(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "amb.lua"
+        f.write_text("local A, B = {}, {}\nfunction A.run() end\nfunction B.run() end\n")
+        with pytest.raises(TargetError, match=r"ambiguous .*A\.run, B\.run"):
+            resolve(parse_target(f"{f}@run"))
+
+
+class TestTask1UnoutlinedLanguagesSaySo:
+    def test_outline_of_a_yaml_file_is_an_error(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(sys, "argv", ["cg", "outline", str(LANGS / "sample.yaml")])
+        with pytest.raises(SystemExit) as exc:
+            run()
+        assert exc.value.code == 2
+        assert "cg has no outline for yaml files" in capsys.readouterr().err
+
+    def test_a_yaml_file_beside_an_outlined_one_is_skipped(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        files = [str(LANGS / "sample.yaml"), str(LANGS / "sample.lua")]
+        monkeypatch.setattr(sys, "argv", ["cg", "outline", *files])
+        with pytest.raises(SystemExit) as exc:
+            run()
+        assert exc.value.code == 0
+        assert "7 symbol(s)" in capsys.readouterr().out
+
+    def test_show_by_name_in_a_yaml_file_says_why(self) -> None:
+        with pytest.raises(TargetError, match="cg has no outline for yaml files"):
+            resolve(parse_target(f"{LANGS / 'sample.yaml'}@b"))
+
+    def test_a_name_missing_from_an_empty_outline_says_it_is_empty(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        f = tmp_path / "empty.py"
+        f.write_text("# nothing\n")
+        with pytest.raises(TargetError, match="Its outline lists no definitions"):
+            resolve(parse_target(f"{f}@zz"))

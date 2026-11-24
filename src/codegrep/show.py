@@ -104,14 +104,24 @@ def _prefix(flat: tuple[Symbol, ...], name: str) -> Symbol | None:
     return min(cands, key=lambda s: len(s.name)) if cands else None
 
 
-def _qualified(flat: tuple[Symbol, ...], name: str) -> Symbol | None:
-    """Resolve a bare `name` to the one `Scope::name` that ends with it.
+# The scope separators of the names outlines list: C++ `A::f`, Lua `M.f` and `M:f`.
+_SCOPE_SEP: Final = re.compile(r"::|[.:]")
 
-    C++ outlines an out-of-line method under its qualified name, so `@visitName`
-    would otherwise miss `ScopingVisitor::visitName`. Several distinct candidates
-    (overloads aside) are ambiguous and resolve to nothing.
+
+def _scoped(full: str, name: str) -> bool:
+    """Whether `full` is `name` under a scope: `A::name`, `M.name` or `M:name`."""
+    return full != name and _SCOPE_SEP.split(full)[-1] == name
+
+
+def _qualified(flat: tuple[Symbol, ...], name: str) -> Symbol | None:
+    """Resolve a bare `name` to the one scoped name that ends with it.
+
+    C++ outlines an out-of-line method under its qualified name, and Lua a
+    function under the table it is stored in, so `@visitName` would otherwise
+    miss `ScopingVisitor::visitName` and `@run` miss `M.run`. Several distinct
+    candidates (overloads aside) are ambiguous and resolve to nothing.
     """
-    cands = [s for s in flat if s.name.endswith(f"::{name}")]
+    cands = [s for s in flat if _scoped(s.name, name)]
     return cands[0] if len({s.name for s in cands}) == 1 else None
 
 
@@ -216,6 +226,20 @@ def _find_symbol(outline: Outline, name: str, src: tuple[str, ...]) -> Symbol | 
     return _definition(outline, hit, src) if hit is not None else None
 
 
+def _not_found(outline: Outline, file: str, name: str) -> TargetError:
+    """Why `@name` resolved to nothing: ambiguous, a language with no outline, or absent."""
+    if scoped := sorted({s.name for s in outline.flat() if _scoped(s.name, name)}):
+        return TargetError(f"symbol {name!r} is ambiguous in {file}: {', '.join(scoped)}")
+    if lang := astgrep.no_outline_language(file):
+        return TargetError(
+            f"cannot resolve @{name}: cg has no outline for {lang} files. "
+            f"Use `cg show {file}:LINE` or `cg find`."
+        )
+    known = ", ".join(sorted({s.name for s in outline.flat() if s.name})[:12])
+    listed = f"Known: {known}" if known else "Its outline lists no definitions."
+    return TargetError(f"symbol {name!r} not found in {file}. {listed}")
+
+
 def _span_for_symbol(
     outline: Outline | None, target: Target, name: str, src: tuple[str, ...]
 ) -> tuple[Span, Symbol, str]:
@@ -226,10 +250,7 @@ def _span_for_symbol(
         )
     sym = _find_symbol(outline, name, src)
     if sym is None:
-        if scoped := sorted({s.name for s in outline.flat() if s.name.endswith(f"::{name}")}):
-            raise TargetError(f"symbol {name!r} is ambiguous in {target.file}: {', '.join(scoped)}")
-        known = ", ".join(sorted({s.name for s in outline.flat() if s.name})[:12])
-        raise TargetError(f"symbol {name!r} not found in {target.file}. Known: {known}")
+        raise _not_found(outline, target.file, name)
     if _is_bare_declaration(sym, src):
         return sym.span, sym, f"declaration of {sym.name}, no body"
     return sym.span, sym, f"definition of {sym.name}"

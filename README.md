@@ -19,6 +19,8 @@ Requires `ast-grep` and `ripgrep` on PATH. compix (`.cx`) is read through a gram
 
 OCaml (`.ml`, `.mli`), GDScript (`.gd`), CSS and Svelte components are outlined with the tree-sitter grammars installed as Python dependencies, since ast-grep has no grammar (OCaml, GDScript) or no outline rules (CSS) for them; `cg ast` works on CSS and refuses OCaml and GDScript.
 
+Lua, Elixir, Scala and Haskell are outlined through cg's own ast-grep outline rules (`src/codegrep/outline_rules_*.yml`), since ast-grep has none for them. YAML, JSON and HTML are known to `--lang` but not outlined; `cg outline` on one says so and exits 2.
+
 ## The five commands
 
 | Command | Replaces | Why |
