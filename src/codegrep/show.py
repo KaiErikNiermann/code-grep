@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Final
 
 from codegrep import astgrep, cdecl
-from codegrep.models import Outline, Span, Symbol
+from codegrep.models import Outline, Span, Symbol, SymbolKind
 
 # FILE:LINE, FILE@SYMBOL, or bare FILE. The line form matches `grep -n` output
 # and rg's `file:line:col`, so a hit can be pasted straight back in.
@@ -26,6 +26,11 @@ _LINE_TARGET_RE: Final = re.compile(r"^.+:\d+(?::\d+)?$")
 # the outline is offered instead. Prevents the "read the file to find the thing"
 # reflex from spending thousands of tokens.
 WHOLE_FILE_LIMIT: Final = 400
+
+# `@overload`, `@typing.overload`, `@typing_extensions.overload` on any of the
+# decorator lines above a `def`.
+_OVERLOAD_RE: Final = re.compile(r"^@(?:[\w.]+\.)?overload\b", re.MULTILINE)
+_EXTERN_RE: Final = re.compile(r"\bextern\b")
 
 
 class TargetError(ValueError):
@@ -127,39 +132,105 @@ def _out_of_line(flat: tuple[Symbol, ...], member: Symbol) -> Symbol | None:
     )
 
 
-def _find_symbol(outline: Outline, name: str) -> Symbol | None:
+def _is_bare_declaration(sym: Symbol, src: tuple[str, ...]) -> bool:
+    """Whether `sym` only declares a name whose body, if any, is elsewhere.
+
+    Covers a C-family prototype or forward `struct`/`class` (no `{`, ends in
+    `;`), an `extern` variable without an initialiser, and a Python
+    `@overload` stub, which is decorated on the lines above its `def`.
+    """
+    text = "\n".join(src[sym.span.start - 1 : sym.span.end]).strip()
+    if sym.kind in (SymbolKind.FUNCTION, SymbolKind.METHOD) and _OVERLOAD_RE.search(
+        _decorators_above(sym, src)
+    ):
+        return True
+    if sym.kind is SymbolKind.VARIABLE:
+        return _EXTERN_RE.search(text) is not None and "=" not in text
+    if sym.kind in (SymbolKind.FUNCTION, SymbolKind.METHOD, SymbolKind.CLASS, SymbolKind.TYPE):
+        return "{" not in text and text.endswith(";")
+    return False
+
+
+def _decorators_above(sym: Symbol, src: tuple[str, ...]) -> str:
+    """The decorator lines directly above `sym`'s first line, joined by newlines."""
+    lines: list[str] = []
+    i = sym.span.start - 2
+    while i >= 0 and (line := src[i].strip()).startswith("@"):
+        lines.append(line)
+        i -= 1
+    return "\n".join(lines)
+
+
+def _parent_of(outline: Outline, sym: Symbol) -> Symbol | None:
+    """The symbol that lists `sym` among its members; `None` at top level."""
+    return next((p for p in outline.flat() if any(m is sym for m in p.members)), None)
+
+
+def _body_elsewhere(outline: Outline, decl: Symbol, src: tuple[str, ...]) -> Symbol | None:
+    """The item defining `decl`: a same-named one in its scope, else `Scope::name`.
+
+    The qualified form is only tried for a top-level `decl` (a prototype in a
+    namespace the outline does not list); a class member's out-of-line
+    definition is `_out_of_line`'s, which checks that the scope is its class.
+    """
+    parent = _parent_of(outline, decl)
+    scope = parent.members if parent is not None else outline.symbols
+    candidates = [s for s in scope if s.name == decl.name and s is not decl]
+    if parent is None and (qualified := _qualified(outline.flat(), decl.name)) is not None:
+        candidates.append(qualified)
+    return next((s for s in candidates if not _is_bare_declaration(s, src)), None)
+
+
+def _definition(outline: Outline, hit: Symbol, src: tuple[str, ...]) -> Symbol:
+    """The item holding `hit`'s body, when `hit` only declares it.
+
+    A C prototype, `extern` variable, forward `struct` or `@overload` stub is
+    followed in the same scope by the item that defines it; a C++ member may be
+    defined out of line as `Parent::name` instead. With no body in the file,
+    `hit` itself is the answer.
+    """
+    if (body := _out_of_line(outline.flat(), hit)) is not None:
+        return body
+    if not _is_bare_declaration(hit, src):
+        return hit
+    return _body_elsewhere(outline, hit, src) or hit
+
+
+def _find_symbol(outline: Outline, name: str, src: tuple[str, ...]) -> Symbol | None:
     """Resolve a symbol by exact name, `Class.method`, `Scope::name`, or a `*` suffix.
 
     Exact match wins over a dotted path, which wins over a qualified-name
     suffix, which wins over a prefix match, so `@run` prefers a top-level `run`
-    to `Runner.run_all`.
+    to `Runner.run_all`. Whichever matches, a declaration whose body is
+    elsewhere in the file resolves to that body.
     """
     flat = outline.flat()
-    if (hit := _exact(flat, name)) is not None:
-        return _out_of_line(flat, hit) or hit
-    if "." in name and (hit := _dotted(outline, name)) is not None:
-        return _out_of_line(flat, hit) or hit
-    if (hit := _qualified(flat, name)) is not None:
-        return hit
-    if name.endswith("*"):
-        return _prefix(flat, name)
-    return None
+    hit = _exact(flat, name)
+    if hit is None and "." in name:
+        hit = _dotted(outline, name)
+    if hit is None:
+        hit = _qualified(flat, name)
+    if hit is None and name.endswith("*"):
+        hit = _prefix(flat, name)
+    return _definition(outline, hit, src) if hit is not None else None
 
 
 def _span_for_symbol(
-    outline: Outline | None, target: Target, name: str
+    outline: Outline | None, target: Target, name: str, src: tuple[str, ...]
 ) -> tuple[Span, Symbol, str]:
     if outline is None:
         raise TargetError(
             f"cannot resolve @{name}: no parseable structure in {target.file}. "
             "If ast-grep does not know its extension, pass --lang to name the language."
         )
-    sym = _find_symbol(outline, name)
+    sym = _find_symbol(outline, name, src)
     if sym is None:
         if scoped := sorted({s.name for s in outline.flat() if s.name.endswith(f"::{name}")}):
             raise TargetError(f"symbol {name!r} is ambiguous in {target.file}: {', '.join(scoped)}")
         known = ", ".join(sorted({s.name for s in outline.flat() if s.name})[:12])
         raise TargetError(f"symbol {name!r} not found in {target.file}. Known: {known}")
+    if _is_bare_declaration(sym, src):
+        return sym.span, sym, f"declaration of {sym.name}, no body"
     return sym.span, sym, f"definition of {sym.name}"
 
 
@@ -219,7 +290,7 @@ def resolve(
 
     sym: Symbol | None
     if target.symbol is not None:
-        span, sym, reason = _span_for_symbol(outline, target, target.symbol)
+        span, sym, reason = _span_for_symbol(outline, target, target.symbol, src)
     elif target.line is not None:
         span, sym, reason = _span_for_line(outline, target.line, total=n, window=window)
     else:

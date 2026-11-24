@@ -1945,6 +1945,50 @@ class TestIssue48Compix:
             astgrep._outline_args.cache_clear()  # pyright: ignore[reportPrivateUsage]
 
 
+# --- 49. `@name` returns a forward declaration although the body is in the file ------
+DECLARATIONS = FIXTURES / "declarations"
+
+
+class TestIssue49DeclarationResolvesToBody:
+    @pytest.mark.parametrize(
+        ("file", "target", "header"),
+        [
+            # The issue's shape: a static prototype at the top, the body below.
+            ("forward.c", "helper", ":11-14  fn helper (definition of helper"),
+            ("forward.c", "hel*", ":11-14  fn helper (definition of helper"),
+            # The same bug for the other C forward declarations.
+            ("forward.c", "counter", ":5  var counter (definition of counter"),
+            ("forward.c", "node", ":7-9  struct node (definition of node"),
+            ("forward.cpp", "free_fn", ":7-9  fn free_fn (definition of free_fn"),
+            ("forward.cpp", "twice", ":12-14  fn twice (definition of twice"),
+            # Declared in a namespace, defined as `ns::twice` outside it.
+            ("namespaced.cpp", "twice", ":5-7  fn ns::twice (definition of ns::twice"),
+            # `@overload` stubs precede the implementation, top level and in a class.
+            ("overloads.py", "conv", ":8-10  fn conv (definition of conv"),
+            ("overloads.py", "K.m", ":18-20  fn m (definition of m"),
+            ("overloads.py", "m", ":18-20  fn m (definition of m"),
+            # A header has no body to find: it says so instead of "definition".
+            ("only.h", "proto", ":1  fn proto (declaration of proto, no body"),
+            # A trait method and its impl are different scopes: the trait wins as before.
+            ("trait.rs", "speak", ":2  fn speak (declaration of speak, no body"),
+            ("trait.rs", "Dog.speak", ":8-10  fn speak (definition of speak"),
+        ],
+    )
+    def test_name_resolves_to_its_body(
+        self,
+        file: str,
+        target: str,
+        header: str,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["show", f"{DECLARATIONS / file}@{target}"], monkeypatch, capsys)
+        assert code == 0
+        assert header in out.splitlines()[0]
+
+
 class TestCachedFile:
     def test_content_names_the_file_and_it_is_written_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
