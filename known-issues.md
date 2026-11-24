@@ -1113,3 +1113,36 @@ Each line carries a path, a line and the reason, in xenon's `ERROR:xenon:block "
 **Severity:** low. The lines are short and readable as they are, but the empty answer says the failed gate has nothing to fix.
 
 Why it matters: the same shape as entry 31: a failing log that `cg errors` reads as clean.
+
+## ~~51. A path that starts with `-` is read as a flag by `cg find`, `cg outline` and `cg ast`~~
+
+**Fixed** in `917051f`. Found 2026-11-24 while reading each subprocess call for the rcp gauntlet run:
+
+```
+$ printf 'def hello():\n    return 1\n' > ./-u.py
+$ cg find hello -- -u.py
+Error: ripgrep failed: rg: unrecognized flag -y
+$ cg outline -- -u.py
+error: ast-grep outline ... -u.py failed: error: unexpected argument '-u' found
+```
+
+The paths were spliced into the rg and ast-grep command lines after the options with no `--` before them, so a file named `-u.py` failed and one named `--pre=x.py` would have been an rg option instead of a search target. A `--` now goes before the paths in all three calls; `.semgrep/codegrep.yml` (`cg-subprocess-paths-after-double-dash`) flags a command line that splices `paths`, `dirs`, `targets` or `files` without one.
+
+**Severity:** low. Such names are rare, but the failure was an error message about a flag nobody passed.
+
+## ~~52. After a form feed, `cg show` prints every definition one line early~~
+
+**Fixed** in `116cb7c`. Found 2026-11-24 while merging duplicate line-reading code:
+
+```
+$ printf 'int a(void) { return 1; }\n/* \f */\nint b(void) {\n  return 2;\n}\n' > f.c
+$ cg show f.c@b
+f.c:3-5  fn b (definition of b, 3 lines)
+3|  */
+4| int b(void) {
+5|   return 2;
+```
+
+ast-grep, ripgrep and tree-sitter start a line at `\n` only; the file was split with `str.splitlines()`, which also breaks at a form feed, `\v`, `\x1c`-`\x1e`, `\x85` and U+2028/2029, and read with `read_text()`, which turns a lone `\r` into a line break. GNU-style C puts a form feed between pages. The GDScript, OCaml and CSS readers likewise took signatures and columns from the wrong line after one. `codegrep.lines` is now the one reader; `.semgrep/codegrep.yml` (`cg-source-lines-use-lines-module`) flags a source file split with `splitlines()` elsewhere.
+
+**Severity:** medium for files that contain one: every definition after it was shown with the wrong first and last line, with exit 0.
