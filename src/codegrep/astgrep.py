@@ -914,15 +914,29 @@ def _cpp_members(item: JsonObject, source: bytes) -> JsonObject:
     declarator is a pointer, and `cpp-member-method` claims a function-pointer
     field `int (*cb)(int);` as a method named `(*cb)`. A member whose name is
     followed by `(` in its declaration is a method; one named in parentheses is
-    a field.
+    a field. A "constructor" not named for the class is a templated method
+    declaration.
     """
     members = jsonio.get_array(item, "members")
     if not members:
         return item
-    return {**item, "members": [_cpp_member(jsonio.obj(m), source) for m in members]}
+    cls = cdecl.without_template_args(jsonio.get_str(item, "name")).rsplit("::", 1)[-1]
+    return {**item, "members": [_cpp_member(jsonio.obj(m), source, cls) for m in members]}
 
 
-def _cpp_member(member: JsonObject, source: bytes) -> JsonObject:
+def _cpp_method_by_name(member: JsonObject, cls: str) -> JsonObject | None:
+    """`member` as the method its name shows it is, or None when the name does not settle it."""
+    kind, name = jsonio.get_str(member, "symbolType"), jsonio.get_str(member, "name")
+    # The default rules take every in-class `declaration` for a constructor, and a
+    # templated member declaration (`template <class T> void f(T);`) is one.
+    if kind == "constructor" and name.lstrip("~") != cls:
+        return {**member, "symbolType": "method"}
+    return None
+
+
+def _cpp_member(member: JsonObject, source: bytes, cls: str) -> JsonObject:
+    if (method := _cpp_method_by_name(member, cls)) is not None:
+        return method
     kind, name = jsonio.get_str(member, "symbolType"), jsonio.get_str(member, "name")
     if jsonio.get_str(member, "astKind") in _TYPEDEF_KINDS:
         return {**member, "symbolType": "type"}

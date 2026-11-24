@@ -15,3 +15,4 @@
 | `compix.config()` / `compix.outline_rules()` in `src/codegrep/compix.py` (the flag and the rules are passed only when the grammar is built) | ast-grep, no issue filed | `ast-grep-outline-rules-for-ignored-custom-language-fail-opaquely-2026-11-16.md` |
 | `src/codegrep/outline_rules_{lua,elixir,scala,haskell}.yml` via `_OUTLINE_RULES`; `_merged_equations` in `src/codegrep/astgrep.py` | ast-grep, no issue filed | `ast-grep-outline-has-no-rules-for-lua-elixir-scala-haskell-2026-11-24.md` |
 | `check_paths` readability in `src/codegrep/paths.py`; `_warn_unreadable` / `_readable_files` / `_run_proc` in `src/codegrep/astgrep.py` | ast-grep, no issue filed | `ast-grep-skips-unreadable-files-silently-2026-11-24.md` |
+| `_cpp_member` constructor re-kind in `src/codegrep/astgrep.py`; `cg-cpp-template-pointer-member-method` in `src/codegrep/outline_rules.yml` | ast-grep, no issue filed | `ast-grep-outline-cpp-templated-member-declaration-is-a-constructor-2026-11-24.md` |

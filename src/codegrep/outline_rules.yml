@@ -58,6 +58,27 @@ rule:
 name: $NAME
 isPublic: false
 ---
+# A templated member declaration with a pointer or reference return type
+# (`template <class T> T *get();`) is a plain `declaration` inside a
+# `template_declaration`, which no default member rule matches, so it was missing.
+id: cg-cpp-template-pointer-member-method
+language: Cpp
+role: member
+parentRuleIds: [cpp-class, cpp-struct]
+symbolType: method
+rule:
+  kind: declaration
+  inside: {kind: template_declaration}
+  has:
+    field: declarator
+    any: [{kind: pointer_declarator}, {kind: reference_declarator}]
+    has:
+      stopBy: {kind: function_declarator}
+      kind: function_declarator
+      has: {field: declarator, pattern: $NAME}
+name: $NAME
+isPublic: false
+---
 # A method declared in a class with a pointer or reference return type
 # (`void *f();`) is claimed first by the default `cpp-member-field`, and
 # `astgrep.py` re-kinds it; this rule lists the ones no default matches at all,

@@ -294,3 +294,38 @@ def test_task5_a_string_literal_name_is_positioned_inside_its_quotes(
     assert outline is not None
     (mod,) = outline.symbols
     assert (mod.name, mod.name_line, mod.name_column) == ("@apollo/client", 1, 17)
+
+
+# --- TASK-6. Templated C++ member declarations were constructors, or missing ------
+
+
+def test_task6_templated_member_declarations_are_methods(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    _need(has_ast_grep, "ast-grep")
+    f = tmp_path / "t.hpp"
+    f.write_text(
+        "class A {\n"
+        "  template <typename T> void f(T);\n"
+        "  template <typename T> T* p();\n"
+        "  template <typename T> T& r();\n"
+        "  template <typename T> A(T);\n"
+        "  template <typename T> static auto test(int) -> int;\n"
+        "};\n"
+        "template <typename T> struct W {\n"
+        "  W();\n"
+        "  template <typename U> void m(U);\n"
+        "};\n"
+    )
+    outline = astgrep.outline_of(str(f))
+    assert outline is not None
+    got = {(s.name, s.raw_kind) for c in outline.symbols for s in c.members}
+    assert got == {
+        ("f", "method"),
+        ("p", "method"),
+        ("r", "method"),
+        ("A", "constructor"),
+        ("test", "method"),
+        ("W", "constructor"),
+        ("m", "method"),
+    }
