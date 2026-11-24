@@ -89,3 +89,7 @@ addopts = "-q"
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
+
+[tool.rcp.tools.codeql]
+# The planted ruleid/ok cases of .semgrep/codegrep.yml are rule-test input, wrong on purpose.
+extend-paths-ignore = [".semgrep"]

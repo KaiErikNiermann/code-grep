@@ -5,6 +5,7 @@ path = Path("x")
 node = object()
 paths = ("a",)
 dirs = ("b",)
+flags = ("-q",)
 
 # ruleid: cg-source-lines-use-lines-module
 a = path.read_text(errors="replace").splitlines()
