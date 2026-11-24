@@ -1010,6 +1010,40 @@ Line 37 is `EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet4f plog<Pa
 
 Why it matters: the functions in that range are missing, and the one listed has a junk name.
 
+## 46. `cg outline` and `cg show` cannot read OCaml at all
+
+Seen 2026-11-11, scoping a backend in the OTT repository (an OCaml project, `src/*.ml`):
+
+```
+$ cg outline src/system_pp.ml
+Error: cannot outline src/system_pp.ml: ast-grep does not recognise its language. Pass --lang to name it.
+$ cg outline --lang ocaml src/system_pp.ml
+error: ast-grep has no ocaml grammar, so structural search is unavailable for it. Use `cg find --lang ocaml` (text search) instead.
+```
+
+The first error suggests `--lang`, which then fails too. Only `cg find` works on `.ml`, `.mli`, `.mll` and `.mly` files; `cg find` also prints `-` as the enclosing symbol for every hit, since no symbol table exists.
+
+**Severity:** medium. The whole OTT tree (29k lines of OCaml) falls back to grep and sed.
+
+Why it matters: the first message sends the user down a dead end, and an OCaml project gets none of outline, show or enclosing-symbol annotations.
+
+## 47. `cg outline` on a CSS file reports "no symbols found" with exit 0
+
+Seen 2026-11-13 in ninja-keys `docs/src/styles/base.css` (112 lines: an `@layer base` block holding about 15 rules and an `@media` block):
+
+```
+$ cg outline docs/src/styles/base.css
+no symbols found
+$ echo $?
+0
+```
+
+The same message and exit code as a file that really has no definitions, the pattern of the fixed Bash entry above. Nothing says CSS has no outline rules, and at-rules (`@layer`, `@media`, `@theme`, `@utility`) and selectors would make a usable outline.
+
+**Severity:** low. CSS files are short enough to read whole, but the reader is told the file is empty of structure rather than that the language is unsupported.
+
+Why it matters: a stylesheet is exactly where "which rule sets X, inside which layer and media query" is the question, and the empty answer looks authoritative.
+
 ## ~~48. compix (`.cx`) files cannot be outlined, shown, searched structurally or annotated~~
 
 **Fixed** in `e0f501d`. Asked for 2026-11-16 after `cg show stage1/expr.cx@parse_call` failed in the compix repository:
@@ -1022,3 +1056,45 @@ error: no parseable structure in stage1/expr.cx. If ast-grep does not know its e
 compix is a shell-like language that compiles to POSIX sh; ast-grep has no grammar for it. `src/codegrep/compix.py` now carries the generated parser of `tree-sitter-compix` (`src/codegrep/grammars/compix/`, with its commit in `PROVENANCE.md`), compiles it with `cc` into `~/.cache/codegrep/` on first use and hands it to ast-grep through a generated `sgconfig.yml` `customLanguages` entry, with `--custom-languages allow` (ast-grep 0.51 ignores native libraries otherwise). `outline_rules_compix.yml` lists `fn` and `proc` as functions and top-level `const` as constants, `let` and `var` as variables. `cg outline`, `cg show FILE@name`, `cg show FILE:LINE`, `cg find` (enclosing symbol) and `cg ast` work on `.cx`; `cg find --lang compix` globs `*.cx`. Without a C compiler the other languages are unaffected and compix reports why it cannot be read. Limits: `use` and `sh '...'` are not listed (ast-grep's outline rules accept no import symbol type, see `.upstream-issues/ast-grep-outline-rules-for-ignored-custom-language-fail-opaquely-2026-11-16.md`), a `.cx` file in a directory outline is skipped silently when the grammar cannot be built, and a pattern for `cg ast` must itself parse as compix (`$A` metavariables are written with `_` as the expando character, which is a valid identifier).
 
 **Severity:** medium for the compix repository, whose compiler is 4,000 lines of `.cx`.
+
+## ~~49. `cg show FILE@name` on a C function with a forward prototype returns the prototype, labelled "definition"~~
+
+**Fixed** in `2e3fcf3`. `_definition` in `src/codegrep/show.py`: when the item a name resolves to only declares it (a C-family prototype or forward `struct`/`class` with no `{` and a closing `;`, an `extern` variable without an initialiser, or a Python def decorated `@overload`), a same-named item in the same scope that has a body wins; for a top-level declaration a `Scope::name` definition also counts (a prototype inside a namespace the outline does not list). The same check now runs after a qualified or `*` prefix match. With no body in the file, the header says `declaration of NAME, no body` instead of "definition". Sweeping the issue's neighbours found the same bug for C `extern` variables, C forward `struct`s, C++ free-function prototypes and Python `@overload` stubs, top level and in a class; TypeScript overloads were already right, since the outline drops their signatures. A Rust trait method and its `impl` are different scopes and are unchanged (`@speak` gives the trait's declaration, `@Dog.speak` the body). On the FreeBSD 15.1 and NetBSD `bin/sh` sources, all 290 names that occur twice at the top level of a `.c` file resolve to the item with the body. Fixtures in `tests/fixtures/declarations/`.
+
+Seen 2026-11-24 on FreeBSD's `bin/sh/jobs.c` (freebsd-src 3fe8d7695f, sparse clone), which declares its static functions at the top and defines them later:
+
+```
+$ cg show jobs.c@getjob_nonotfound
+jobs.c:130  fn getjob_nonotfound (definition of getjob_nonotfound, 1 lines)
+130| static struct job *getjob_nonotfound(const char *);
+$ echo $?
+0
+$ cg outline jobs.c | grep getjob_nonotfound
+  130:20   fn     getjob_nonotfound
+  636:1    fn     getjob_nonotfound  [635-705]
+```
+
+The outline has both the prototype (line 130) and the 71-line definition (635-705); `@name` picks the first. This is the plain-C form of entry 24 (fixed for C++ out-of-line members only): the same name occurs twice at top level and the one without a body wins. Every classic C file that forward-declares its static functions (ash-derived shells, much of BSD userland) hits it.
+
+**Severity: medium.** Exit 0 and the label "definition" hide that a body exists elsewhere; the reader has to notice the one-line answer and fall back to `cg show FILE:LINE`.
+
+Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-24.
+
+## 50. `cg errors` reports "No diagnostics" and exits 0 for xenon's complexity failures
+
+Seen 2026-11-24 when this repository's own pre-push gate failed at the xenon step:
+
+```
+$ poetry run xenon --max-absolute A src/codegrep 2>&1 | cg errors
+No diagnostics
+$ echo $?
+0
+$ poetry run xenon --max-absolute A src/codegrep 2>&1 | head -1
+ERROR:xenon:block "src/codegrep/paths.py:23 check_paths" has a rank of B
+```
+
+Each line carries a path, a line and the reason, in xenon's `ERROR:xenon:block "FILE:LINE NAME" has a rank of R` form, and `cg errors` recognises none of them. xenon is the complexity gate the global rules prescribe for every Python project, so its failure is a common one to triage.
+
+**Severity:** low. The lines are short and readable as they are, but the empty answer says the failed gate has nothing to fix.
+
+Why it matters: the same shape as entry 31: a failing log that `cg errors` reads as clean.
