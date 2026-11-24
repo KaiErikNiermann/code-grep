@@ -2078,30 +2078,43 @@ class TestIssue46OCaml:
             ("function", "len"),
         ]
 
-    def test_cli_outline_show_find_and_lang(
-        self, has_rg: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize(
+        ("args", "first_line", "expect"),
+        [
+            (["show", "items.ml@M"], "items.ml:13-17  mod M (definition of M, 5 lines)", ""),
+            (["show", "items.ml:17"], "items.ml:13-17  mod M (enclosing module M, 5 lines)", ""),
+            # Each hit names its innermost definition: the instance variable, the method.
+            (["find", "--lang", "ocaml", "px", "."], "items.ml", "25:15  field px"),
+            (["find", "--lang", "ocaml", "px", "."], "items.ml", "26:16  fn get"),
+            # 17 top-level items and their members.
+            (["outline", "--lang", "ocaml", "items.ml"], "items.ml OCaml", "31 symbol(s)"),
+            # A directory lists the top level only, as for every other language.
+            (["outline", "."], "items.ml OCaml", "items.mli OCaml"),
+        ],
+    )
+    def test_cli(
+        self,
+        args: list[str],
+        first_line: str,
+        expect: str,
+        has_rg: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         _need(has_rg, "rg")
-        ml = OCAML / "items.ml"
-        code, out, _ = _cg(["show", f"{ml}@M"], monkeypatch, capsys)
+        monkeypatch.chdir(OCAML)
+        code, out, _ = _cg(args, monkeypatch, capsys)
         assert code == 0
-        assert out.splitlines()[0].endswith("items.ml:13-17  mod M (definition of M, 5 lines)")
-        code, out, _ = _cg(["show", f"{ml}:17"], monkeypatch, capsys)  # `end` of M
-        assert code == 0
-        assert "enclosing module M" in out.splitlines()[0]
-        code, out, _ = _cg(["find", "--lang", "ocaml", "px", str(OCAML)], monkeypatch, capsys)
-        assert code == 0
-        # Each hit names its innermost definition: the instance variable, the method.
-        assert "25:15  field px" in out
-        assert "26:16  fn get" in out
-        code, out, _ = _cg(["outline", "--lang", "ocaml", str(ml)], monkeypatch, capsys)
-        assert code == 0
-        assert "31 symbol(s)" in out  # 17 top-level items and their members
-        # A directory lists the top level only, as for every other language.
-        code, out, _ = _cg(["outline", str(OCAML)], monkeypatch, capsys)
+        assert out.splitlines()[0].endswith(first_line)
+        assert expect in out
+
+    def test_directory_outline_has_no_members(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.chdir(OCAML)
+        code, out, _ = _cg(["outline", "."], monkeypatch, capsys)
         assert code == 0
         assert "deep" not in out
-        assert "items.mli" in out
 
     def test_lexer_and_parser_sources_say_why(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

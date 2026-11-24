@@ -38,9 +38,9 @@ types:
     poetry run pyrefly check
     poetry run pyright
 
-# Cyclomatic complexity: nothing above grade B
+# Cyclomatic complexity: nothing above grade B in src, scripts and tests
 complexity:
-    poetry run xenon --max-absolute B --max-modules B --max-average A src/codegrep
+    poetry run xenon --max-absolute B --max-modules B --max-average A --exclude "tests/fixtures/*" src/codegrep scripts tests
 
 # The project's own semgrep rules (.semgrep/) over the code
 semgrep:

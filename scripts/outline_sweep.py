@@ -81,16 +81,20 @@ def _symbol_problems(path: Path, s: dict[str, Any], lines: list[str]) -> list[Pr
         return [Problem(path.suffix, "bad-name", where)]
     if name == "exports" and s["raw_kind"] == "module":
         return []  # ast-grep's own name for an `export { ... }` clause
-    problems: list[Problem] = []
     text = lines[line - 1] if 0 < line <= len(lines) else ""
-    bare = without_template_args(name)
-    last = bare.replace("::", "\0").replace(".", "\0").rsplit("\0", 1)[-1]
-    at = text[col - 1 :]
-    if last and not (at.startswith(last) or at.startswith(bare) or at.startswith(name)):
+    problems: list[Problem] = []
+    if not _name_at(name, text[col - 1 :]):
         problems.append(Problem(path.suffix, "position", f"{where} | {text.strip()[:70]}"))
     if not s["span"]["start"] <= line <= s["span"]["end"]:
         problems.append(Problem(path.suffix, "span", f"{where} span {s['span']}"))
     return problems
+
+
+def _name_at(name: str, at: str) -> bool:
+    """Whether the text from the name's column starts with the name or its last component."""
+    bare = without_template_args(name)
+    last = bare.replace("::", "\0").replace(".", "\0").rsplit("\0", 1)[-1]
+    return not last or any(at.startswith(n) for n in (last, bare, name))
 
 
 def _cg(*args: str) -> subprocess.CompletedProcess[str]:
@@ -104,33 +108,45 @@ def _cg(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(argv, 124, "", f"timed out after {CG_TIMEOUT_S}s")
 
 
-def check(path: Path) -> list[Problem]:
+def _outline_records(path: Path) -> list[dict[str, Any]] | Problem:
+    """`cg outline --json` of `path`, or the problem that stopped it."""
     proc = _cg("outline", "--json", str(path))
     if proc.returncode not in (0, 1):
-        return [
-            Problem(path.suffix, "error", f"{path}: exit {proc.returncode} {proc.stderr[:160]}")
-        ]
+        return Problem(path.suffix, "error", f"{path}: exit {proc.returncode} {proc.stderr[:160]}")
     try:
         records: list[dict[str, Any]] = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        return [Problem(path.suffix, "no-json", f"{path}: {proc.stderr.strip()[:120]}")]
+        return Problem(path.suffix, "no-json", f"{path}: {proc.stderr.strip()[:120]}")
+    return records
+
+
+def _show_problems(path: Path, records: list[dict[str, Any]]) -> list[Problem]:
+    """`cg show FILE@name` for the first three plain top-level names, each of which must resolve."""
+    tops = [s for rec in records for s in rec["symbols"] if not s.get("is_import")][:3]
+    names = [n for s in tops if not _skip_show(n := str(s["name"]))]
+    return [
+        Problem(path.suffix, "show-fails", f"{path}@{name}: {shown.stderr.strip()[:150]}")
+        for name in names
+        if (shown := _cg("show", f"{path}@{name}")).returncode != 0
+    ]
+
+
+def _skip_show(name: str) -> bool:
+    return name == "exports" or name[:1] in "[{(" or " " in name
+
+
+def check(path: Path) -> list[Problem]:
+    records = _outline_records(path)
+    if isinstance(records, Problem):
+        return [records]
     lines = list(read_lines(path))
-    problems = [
+    symbol_problems = [
         p
         for rec in records
         for s in _walk(rec["symbols"])
         for p in _symbol_problems(path, s, lines)
     ]
-    tops = [s for rec in records for s in rec["symbols"] if not s.get("is_import")][:3]
-    for s in tops:
-        name = str(s["name"])
-        if name == "exports" or name[:1] in "[{(" or " " in name:
-            continue
-        shown = _cg("show", f"{path}@{name}")
-        if shown.returncode != 0:
-            detail = f"{path}@{name}: {shown.stderr.strip()[:150]}"
-            problems.append(Problem(path.suffix, "show-fails", detail))
-    return problems
+    return symbol_problems + _show_problems(path, records)
 
 
 def main() -> None:
