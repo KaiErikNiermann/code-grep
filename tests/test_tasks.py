@@ -279,3 +279,18 @@ def test_task4_a_member_recovered_around_an_ifdef_has_a_name(
     outline = astgrep.outline_of(str(f))
     assert outline is not None
     assert all(s.name for s in outline.flat())
+
+
+# --- TASK-5. A module named by a string literal sat at column 1 -------------------
+
+
+def test_task5_a_string_literal_name_is_positioned_inside_its_quotes(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    _need(has_ast_grep, "ast-grep")
+    f = tmp_path / "m.ts"
+    f.write_text('declare module "@apollo/client" {\n  export const x: number;\n}\n')
+    outline = astgrep.outline_of(str(f))
+    assert outline is not None
+    (mod,) = outline.symbols
+    assert (mod.name, mod.name_line, mod.name_column) == ("@apollo/client", 1, 17)

@@ -388,13 +388,29 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
         matches = _name_matches(file, span, bare)
         first = next(matches, None)
     if first is None:
-        return span.start, node_col_0 + 1
+        # A name that is itself a string literal (`declare module "@scope/pkg"`).
+        quoted = _quoted_name_at(file, span, name)
+        return quoted or (span.start, node_col_0 + 1)
     for line_1, m in chain([first], matches):
         if line_1 > first[0] + 1:
             break
         if _DEFINES_NAME.match(m.string, m.end()):
             return line_1, m.start() + 1
     return first[0], first[1].start() + 1
+
+
+def _quoted_name_at(file: str, span: Span, name: str) -> tuple[int, int] | None:
+    """1-indexed `(line, column)` of `name` written as a whole string literal in `span`."""
+    pattern = re.compile(r"([\"'`])" + re.escape(name) + r"\1")
+    lines = cached_lines(file)[span.start - 1 : span.end]
+    return next(
+        (
+            (line_1, m.start() + 2)
+            for line_1, text in enumerate(lines, span.start)
+            if (m := pattern.search(text))
+        ),
+        None,
+    )
 
 
 def _name_matches(file: str, span: Span, name: str) -> Iterator[tuple[int, re.Match[str]]]:
