@@ -32,6 +32,17 @@ argv = ["rg", "--regexp", "pat", "--", *(paths or (".",))]
 # ok: cg-subprocess-paths-after-double-dash
 argv = ["sg", "outline", *flags]
 
+# ruleid: cg-diagnostic-path-use-file-fragment
+RUFF = r"^(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+):\s+(?P<msg>.*)$"
+# ruleid: cg-diagnostic-path-use-file-fragment
+RUSTC = r"^\s*--> (?P<file>[^:]+):(?P<line>\d+)"
+# ruleid: cg-diagnostic-path-use-file-fragment
+TSC = r"^(?P<file>[^\s(]+?)\((?P<l1>\d+),(?P<c1>\d+)\)"
+# ok: cg-diagnostic-path-use-file-fragment
+TSC_NOW = r"^(?P<file>[^\s(][^(]*?)\((?P<l1>\d+),(?P<c1>\d+)\)"
+# ok: cg-diagnostic-path-use-file-fragment
+OCAML = r'^File "(?P<file>[^"]+)", line (?P<line>\d+)'
+
 # ruleid: cg-language-table-use-ext-lang
 LANG_GLOBS = {"python": ("*.py", "*.pyi"), "rust": ("*.rs",)}
 # ruleid: cg-language-table-use-ext-lang
