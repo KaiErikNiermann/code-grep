@@ -2119,6 +2119,78 @@ class TestIssue46OCaml:
         assert "no ocaml grammar" in err
 
 
+# --- 47. CSS outlines as "no symbols found" ---------------------------------------
+STYLES_CSS = FIXTURES / "css" / "styles.css"
+
+
+class TestIssue47Css:
+    def test_outline(self) -> None:
+        o = _outline(STYLES_CSS)
+        assert o.language == "Css"
+        assert [(s.raw_kind, s.name, s.name_line, s.name_column) for s in o.flat()] == [
+            ("at-rule", "@layer base", 2, 1),
+            ("rule", "html, body", 3, 3),
+            ("rule", "a:hover", 6, 3),
+            ("at-rule", "@media (min-width: 40rem)", 8, 1),
+            ("rule", ".card > .title", 9, 3),
+            ("at-rule", "@theme", 11, 1),
+            ("variable", "--color-ink", 12, 3),
+            ("at-rule", "@utility stack", 14, 1),
+            ("at-rule", "@keyframes spin", 17, 1),
+            ("rule", "from", 18, 3),
+            ("rule", "to", 19, 3),
+            ("at-rule", "@supports (display: grid)", 21, 1),
+            ("rule", ".grid", 22, 3),
+            ("rule", ":root", 24, 1),
+            ("variable", "--gap", 24, 9),
+            ("at-rule", "@font-face", 25, 1),
+            ("at-rule", "@container sidebar (min-width: 30rem)", 26, 1),
+            ("rule", ".x", 26, 41),
+        ]
+
+    def test_nested_rules_stay_members(self, tmp_path: Path) -> None:
+        css = tmp_path / "n.css"
+        css.write_text(
+            ".card {\n  color: red;\n  & .title {\n    @media (width > 1px) {\n      gap: 0;\n    }\n  }\n}\n"
+        )
+        (card,) = _outline(css).symbols
+        assert [(s.name, s.span) for s in card.walk()] == [
+            (".card", Span(1, 8)),
+            ("& .title", Span(3, 7)),
+            ("@media (width > 1px)", Span(4, 6)),
+        ]
+
+    @pytest.mark.parametrize(
+        ("target", "header"),
+        [
+            ("@layer base", ":2-7  @rule @layer base (definition of @layer base, 6 lines)"),
+            ("--gap", ":24  var --gap (definition of --gap, 1 lines)"),
+            (".grid", ":22  rule .grid (definition of .grid, 1 lines)"),
+        ],
+    )
+    def test_show_by_name(
+        self,
+        target: str,
+        header: str,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        code, out, _ = _cg(["show", f"{STYLES_CSS}@{target}"], monkeypatch, capsys)
+        assert code == 0
+        assert out.splitlines()[0].endswith(f"styles.css{header}")
+
+    def test_structural_search_still_uses_ast_grep(
+        self,
+        has_ast_grep: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        code, out, _ = _cg(["ast", ".grid { $$$ }", str(STYLES_CSS)], monkeypatch, capsys)
+        assert code == 0
+        assert "22:3  rule .grid" in out
+
+
 class TestCachedFile:
     def test_content_names_the_file_and_it_is_written_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

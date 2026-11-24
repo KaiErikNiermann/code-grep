@@ -1,0 +1,26 @@
+@import "tailwindcss";
+@layer base {
+  html, body {
+    margin: 0;
+  }
+  a:hover { color: red; }
+}
+@media (min-width: 40rem) {
+  .card > .title { font-size: 1rem; }
+}
+@theme {
+  --color-ink: #111;
+}
+@utility stack {
+  display: flex;
+}
+@keyframes spin {
+  from { rotate: 0deg; }
+  to { rotate: 360deg; }
+}
+@supports (display: grid) {
+  .grid { display: grid; }
+}
+:root { --gap: 1rem; }
+@font-face { font-family: X; }
+@container sidebar (min-width: 30rem) { .x { gap: 0; } }

@@ -21,7 +21,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple, Protocol
 
-from codegrep import cdecl, compix, gdscript, jsonio, ocaml, redscript, ripgrep, svelte
+from codegrep import cdecl, compix, css, gdscript, jsonio, ocaml, redscript, ripgrep, svelte
 from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
@@ -471,6 +471,8 @@ class _OwnReader(NamedTuple):
 _OWN_READERS: Final = (
     _OwnReader(gdscript.LANG, gdscript.EXTENSIONS, gdscript.is_gdscript, gdscript.outline),
     _OwnReader(ocaml.LANG, ocaml.EXTENSIONS, ocaml.is_ocaml, ocaml.outline),
+    # ast-grep parses CSS, for `cg ast`, but has no outline rules for it.
+    _OwnReader(css.LANG, css.EXTENSIONS, css.is_css, css.outline),
 )
 
 
