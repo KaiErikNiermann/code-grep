@@ -64,9 +64,10 @@ dupes:
 lock-check:
     poetry check --lock
 
-# The test suite
+# The test suite (arguments reach pytest as given, quoting kept)
+[positional-arguments]
 test *args:
-    poetry run pytest {{ args }}
+    poetry run pytest "$@"
 
 # Everything the pre-push hook runs
 check: lint fmt-check types complexity test-semgrep-rules semgrep dupes lock-check test
@@ -123,5 +124,6 @@ sweep root per_ext="30" seed="7":
     poetry run python scripts/outline_sweep.py "{{ root }}" "{{ per_ext }}" "{{ seed }}"
 
 # The full static-analysis gauntlet (rcp) over this repository
+[positional-arguments]
 gauntlet *flags:
-    rcp . {{ flags }}
+    rcp . "$@"
