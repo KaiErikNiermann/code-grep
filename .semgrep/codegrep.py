@@ -53,10 +53,10 @@ EXTS = frozenset({".py", ".rs"})
 ABBREV = {"function": "fn", "exception": "exn"}
 
 # ruleid: cg-core-imports-no-plugin
-from codegrep.plugins import compix
+from codegrep.plugins import compix  # noqa: F401 -- planted rule-test import
 # ruleid: cg-core-imports-no-plugin
-from codegrep.plugins.redscript import as_swift
+from codegrep.plugins.redscript import as_swift  # noqa: F401 -- planted rule-test import
 # ruleid: cg-core-imports-no-plugin
-import codegrep.plugins.compix
+import codegrep.plugins.compix  # noqa: F401 -- planted rule-test import
 # ok: cg-core-imports-no-plugin
-from codegrep import plugins
+from codegrep import plugins  # noqa: F401 -- planted rule-test import

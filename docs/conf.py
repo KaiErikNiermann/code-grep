@@ -12,7 +12,7 @@ _pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
 release = tomllib.loads(_pyproject.read_text(encoding="utf-8"))["project"]["version"]
 
 project = "code-grep"
-copyright = "2026, KaiErikNiermann"
+copyright = "2026, KaiErikNiermann"  # noqa: A001 -- Sphinx reads this module-level name
 author = "KaiErikNiermann"
 
 extensions = [
