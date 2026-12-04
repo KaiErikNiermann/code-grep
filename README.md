@@ -4,22 +4,27 @@ Structure-aware code reading. A thin, tested wrapper over `ast-grep` and `ripgre
 
 ## Install
 
+Requires Python 3.13 or later, and on PATH `ast-grep` (0.51 or later for compix) and `ripgrep`. A C compiler (`cc`, `gcc` or `clang`) is optional: it is needed only to read compix files.
+
 ```sh
-poetry install
-poetry run cg --help
-# or globally, editable, so the global `cg` tracks this tree:
-pipx install --editable .
+pipx install .            # a copy of the current tree
+pipx install --editable . # or: the global `cg` tracks this checkout
+cg --help
 ```
 
 A plain `pipx install .` copies the package, and the global `cg` then silently
 keeps running whatever was current at install time. `cg --version` prints the
 directory the running code was loaded from, so a stale copy shows up there.
 
-Requires `ast-grep` and `ripgrep` on PATH. compix (`.cx`) is read through a grammar that cg vendors and compiles with `cc` into `~/.cache/codegrep/` on first use, which needs ast-grep 0.51 or later and a C compiler; without one, every other language still works.
+compix (`.cx`) is read through a grammar that cg vendors and compiles into `$XDG_CACHE_HOME/codegrep/` (default `~/.cache/codegrep/`) on first use; without a C compiler, every other language still works. compix and redscript (`.script`, `.reds`) come from language plugins, which can be turned off and added to: see [docs/plugins.md](docs/plugins.md).
 
 OCaml (`.ml`, `.mli`), GDScript (`.gd`), CSS and Svelte components are outlined with the tree-sitter grammars installed as Python dependencies, since ast-grep has no grammar (OCaml, GDScript) or no outline rules (CSS) for them; `cg ast` works on CSS and refuses OCaml and GDScript.
 
 Lua, Elixir, Scala and Haskell are outlined through cg's own ast-grep outline rules (`src/codegrep/outline_rules_*.yml`), since ast-grep has none for them. YAML, JSON and HTML are known to `--lang` but not outlined; `cg outline` on one says so and exits 2.
+
+### Claude Code skill
+
+`skills/code-grep/` is a Claude Code skill that teaches an agent when to reach for `cg`. `just install-skill` links it into `~/.claude/skills/` (or `$CLAUDE_SKILLS_DIR`).
 
 ## The five commands
 
@@ -66,3 +71,14 @@ pnpm tsc 2>&1 | cg errors --no-warnings
 - **Token economy is a feature.** Results group by file, locations are
   `line:col`, and a whole-file dump over 400 lines is refused in favour of an
   outline.
+
+## Development
+
+```sh
+poetry install --with docs
+git config core.hooksPath .githooks   # the pre-push hook runs `just check`
+just check                            # lint, format, types, complexity, semgrep, duplication, tests
+just docs                             # the Sphinx site in docs/, built with -W
+```
+
+`just` with no arguments lists every recipe. The gate also needs `jscpd` (an npm package) on PATH for the duplication check.
