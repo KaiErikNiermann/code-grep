@@ -21,8 +21,7 @@ Everything here is **read-only**. No command in this skill modifies a file.
 
 ## Why this exists
 
-Profiling 42,297 tool calls across 1,366 sessions found three costly habits
-([docs/profile.md](../../docs/profile.md) has the numbers):
+Profiling 42,297 tool calls across 1,366 sessions found three costly habits:
 
 - **74% of `sed` calls were `sed -n 'A,Bp' file`** — guessing a line window.
   **27% of those re-read lines already read**, because the guess cut a
