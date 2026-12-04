@@ -1,8 +1,9 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+set dotenv-load
 
-# EIO_BACKEND=posix is load-bearing for semgrep on this machine: without it
-# semgrep-core fails intermittently with `Cannot allocate memory
-# io_uring_queue_init` and returns an empty result list, which reads as clean.
+# EIO_BACKEND=posix avoids an intermittent semgrep-core failure where a low
+# RLIMIT_MEMLOCK makes it fail with `Cannot allocate memory
+# io_uring_queue_init` and return an empty result list, which reads as clean.
 export EIO_BACKEND := "posix"
 
 # List the recipes
@@ -18,6 +19,11 @@ setup:
 # Install `cg` globally, editable, so it tracks this tree
 install-global:
     pipx install --force --editable .
+
+# Link the code-grep skill into Claude Code's skills directory (override: CLAUDE_SKILLS_DIR)
+install-skill skills_dir=env("CLAUDE_SKILLS_DIR", home_directory() / ".claude/skills"):
+    mkdir -p {{ quote(skills_dir) }}
+    ln -sfn {{ quote(justfile_directory() / "skills/code-grep") }} {{ quote(skills_dir / "code-grep") }}
 
 # --- Checks ---
 
@@ -67,16 +73,18 @@ check: lint fmt-check types complexity test-semgrep-rules semgrep dupes lock-che
 
 # --- Backlog board ---
 #
-# Tasks live in backlog/ (gitignored: local planning, not shared). The board is a fork of Backlog.md
-# that adds a Graph view; it serves this project on port 6425 so it can run beside other projects'
-# boards on the default 6420.
+# Optional, for maintainers: tasks live in backlog/ (gitignored: local planning, not shared). The
+# board is served by a build of Backlog.md (https://github.com/MrLesk/Backlog.md) on port 6425, so it
+# can run beside other projects' boards on the default 6420. Set BACKLOG_BOARD_DIR to its checkout,
+# in the environment or in a gitignored .env next to this file.
 
-# Checkout of the Backlog.md fork that adds a Graph view to the web board (override: BACKLOG_BOARD_DIR)
-board_dir := env("BACKLOG_BOARD_DIR", justfile_directory() / "../Backlog.md")
+# Checkout of Backlog.md whose dist/backlog serves the board (set BACKLOG_BOARD_DIR)
+board_dir := env("BACKLOG_BOARD_DIR", "")
 
 # Build the board fork (needs bun 1.4.4); run again after pulling or editing the fork
 board-build:
-    cd {{ board_dir }} && bun install --frozen-lockfile --ignore-scripts && bun scripts/build.ts
+    test -n {{ quote(board_dir) }} || { echo "set BACKLOG_BOARD_DIR to a Backlog.md checkout" >&2; exit 1; }
+    cd {{ quote(board_dir) }} && bun install --frozen-lockfile --ignore-scripts && bun scripts/build.ts
 
 # Open this project's Backlog board (LAN host + printed ?token= URL; `just board 6425 127.0.0.1` stays local)
 board port="6425" host=env("BACKLOG_BOARD_HOST", ""):
@@ -86,6 +94,7 @@ board port="6425" host=env("BACKLOG_BOARD_HOST", ""):
     # `?token=` URL it prints once per browser (it sets a cookie), or send `Authorization: Bearer
     # <token>`. The token is random per start; BACKLOG_BROWSER_TOKEN (16+ characters) keeps it across
     # restarts. Anyone who holds it can edit tasks, so treat the URL as a password.
+    test -n {{ quote(board_dir) }} || { echo "set BACKLOG_BOARD_DIR to a Backlog.md checkout" >&2; exit 1; }
     test -x {{ board_dir }}/dist/backlog || { echo "no build in {{ board_dir }}: run just board-build (or set BACKLOG_BOARD_DIR)" >&2; exit 1; }
     test -f backlog/config.yml || { echo "no backlog/ here: run {{ board_dir }}/dist/backlog init" >&2; exit 1; }
     host={{ quote(host) }}
