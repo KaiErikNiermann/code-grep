@@ -55,7 +55,7 @@ Grep cannot distinguish `self.parse` on a `Parser` from `self.parse` on a
 `Config`. `findReferences` can. That difference matters most exactly when the
 stakes are highest — before deleting or renaming something.
 
-## Available servers on this machine
+## Servers it was tested with
 
 | Language | Server | Status |
 |---|---|---|

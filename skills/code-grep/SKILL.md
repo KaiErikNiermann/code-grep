@@ -9,8 +9,9 @@ allowed-tools: Bash, Read, Glob, LSP
 
 # Code reading with `cg`
 
-The engine is the `cg` CLI from the code-grep repository,
-installed globally as `cg`. If `cg` is not on PATH, run it through poetry:
+The engine is the `cg` CLI from the code-grep repository, which also holds this
+skill (`skills/code-grep/`); links below are relative to this file. If `cg` is
+not on PATH, run it through poetry from the repository root:
 
 ```bash
 poetry run cg <command>
@@ -162,7 +163,7 @@ to:** `goToDefinition`, `findReferences` (is this safe to delete?), `hover`
 Grep cannot tell `self.parse` on a `Parser` from `self.parse` on a `Config`;
 `findReferences` can. Full guidance in [docs/lsp.md](../../docs/lsp.md).
 
-Servers on this machine: pyright, typescript-language-server, clangd,
+Servers this was tested with: pyright, typescript-language-server, clangd,
 rust-analyzer (nightly). Python and TypeScript work well through the LSP tool.
 
 **Rust semantic ops are currently broken through the LSP tool** (measured, not
@@ -234,17 +235,19 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
 - **`cg show F@name` reports "symbol not found"** — it lists the known names; the
   symbol is likely a local variable, which is not a top-level definition. Use
   `cg find` instead.
-- **Never invoke ast-grep as `sg`** — on Arch `/usr/bin/sg` is shadow-utils.
+- **Never invoke ast-grep as `sg`** — on some Linux systems `sg` is
+  shadow-utils' switch-group command, a different program.
 
 ## Reporting a `cg` problem
 
 Every bug, surprise, rough edge or missing capability hit while using `cg` is
-filed, in the same turn, as a **new task on code-grep's Backlog.md board with
-the `bug` label**, not as an entry in `known-issues.md`. That file is now the
+filed in the same turn: as a **new task with the `bug` label on the Backlog.md
+board** when the checkout has one (`backlog/`, local planning), otherwise as a
+GitHub issue on the repository. Not as an entry in `known-issues.md`. That file is now the
 historical record of issues 1-52 only; add nothing new to it.
 
 ```bash
-cd code-grep && backlog task create \
+cd "$(realpath ~/.claude/skills/code-grep)/../.." && backlog task create \
   "cg show F@name returns the prototype, not the definition" \
   --type bug -l bug --priority Medium \
   -d "What was observed, with a copy-pasteable repro (command, output, exit code), the cg version and the file it was seen on. Severity and why it matters." \
