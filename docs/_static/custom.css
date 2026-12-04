@@ -87,6 +87,12 @@ body {
   border-bottom: none;
 }
 
+/* The first column names flags and arguments: a code span there wraps between
+   names, never inside one (`-t` split into `-` and `t`). */
+.content table td:first-child code {
+  white-space: nowrap;
+}
+
 /* ── Admonitions (flat tinted boxes, GitHub accent colours) ──── */
 
 /* Override Furo's CSS variables to remove title backgrounds (the box carries the tint) */
