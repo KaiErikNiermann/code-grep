@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Final, Literal
 
-from codegrep import astgrep, jsonio, ripgrep
+from codegrep import astgrep, jsonio, order, ripgrep
 from codegrep.lines import cached_lines
 from codegrep.models import ContextLine, Hit, Outline, Symbol
 from codegrep.paths import check_paths
@@ -160,9 +160,10 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
     # Judged by the hits, not by stdout: under --json rg prints a well-formed
     # (empty) summary event even when it failed.
     check_exit(proc, "ripgrep", partial=bool(hits))
+    ordered = order.hits(hits, paths)
     if not context:
-        return tuple(hits)
-    return tuple(_with_context(h, context.get(h.file, {}), opts) for h in hits)
+        return ordered
+    return tuple(_with_context(h, context.get(h.file, {}), opts) for h in ordered)
 
 
 def _events(stdout: str) -> Iterator[tuple[Literal["match", "context"], jsonio.JsonObject]]:

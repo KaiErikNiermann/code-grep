@@ -22,7 +22,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple, Protocol
 
-from codegrep import cdecl, css, gdscript, jsonio, ocaml, plugins, ripgrep, svelte
+from codegrep import cdecl, css, gdscript, jsonio, ocaml, order, plugins, ripgrep, svelte
 from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.lines import cached_lines
@@ -477,10 +477,10 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
         *(o for reader in _OWN_READERS for o in _own_outlines(reader, paths, lang)),
         *_svelte_outlines(paths, lang),
     )
-    paths = tuple(p for p in paths if not (Path(p).is_file() and _read_here(p, lang)))
-    if not paths or lang in (*(r.lang for r in _OWN_READERS), svelte.LANG):
-        return own
-    return (*_astgrep_outlines(paths, lang), *own)
+    rest = tuple(p for p in paths if not (Path(p).is_file() and _read_here(p, lang)))
+    if rest and lang not in (*(r.lang for r in _OWN_READERS), svelte.LANG):
+        own = (*_astgrep_outlines(rest, lang), *own)
+    return order.by_argument(own, paths, lambda _: (0, 0))
 
 
 def _read_here(path: str, lang: str | None) -> bool:
@@ -1370,4 +1370,4 @@ def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...
                 text=first.rstrip() + (" ..." if rest.strip() else ""),
             )
         )
-    return tuple(hits)
+    return order.hits(hits, paths)
