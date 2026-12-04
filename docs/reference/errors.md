@@ -35,7 +35,7 @@ So `cargo build 2>&1 | cg errors && deploy` deploys only a clean build.
 * - Option
   - Meaning
 * - `--tool`, `-t`
-  - Force one parser: `cargo`, `cc`, `eslint`, `ocaml`, `pyright`, `pytest`, `ruff`, `tsc`, `xenon`.
+  - Force one parser: `cargo`, `cc`, `eslint`, `ocaml`, `pyrefly`, `pyright`, `pytest`, `ruff`, `tsc`, `xenon`.
 * - `--warnings`, `--no-warnings`
   - Include warnings. Default: included.
 * - `--context`

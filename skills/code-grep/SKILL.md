@@ -133,7 +133,7 @@ poetry run pyright 2>&1 | cg errors
 just build 2>&1 | cg errors --context      # + the code at each location
 ```
 
-Parses cargo/rustc, tsc, pyright, ruff, gcc/clang, OCaml/dune, pytest, eslint
+Parses cargo/rustc, tsc, pyright, pyrefly, ruff, gcc/clang, OCaml/dune, pytest, eslint
 and xenon, auto-detecting which are present — **several at once in one log**,
 which no single `grep` can do. Output is `severity file:line:col code message`.
 Exits 1 when it reports an error, 0 for warnings only or a clean log, so
