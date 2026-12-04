@@ -71,6 +71,16 @@ test *args:
 # Everything the pre-push hook runs
 check: lint fmt-check types complexity test-semgrep-rules semgrep dupes lock-check test
 
+# --- Docs ---
+
+# Build the Sphinx site into docs/_build/html, failing on any warning
+docs:
+    poetry run sphinx-build -W --keep-going -b html docs docs/_build/html
+
+# Serve the built docs on http://127.0.0.1:8000 (run `just docs` first)
+docs-serve port="8000":
+    poetry run python -m http.server {{ port }} --bind 127.0.0.1 --directory docs/_build/html
+
 # --- Backlog board ---
 #
 # Optional, for maintainers: tasks live in backlog/ (gitignored: local planning, not shared). The
