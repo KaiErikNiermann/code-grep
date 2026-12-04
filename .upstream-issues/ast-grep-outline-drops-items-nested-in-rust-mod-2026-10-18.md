@@ -30,7 +30,7 @@ On 0.45.3, `deep` was also listed as a member of `printing` (attributed to the w
 
 ## Local patch
 
-`_with_module_bodies` / `_expand_modules` in `src/codegrep/astgrep.py` (commit `bb09cd6`): each inline module body is outlined again over `--stdin` as if it were a file, with every byte outside the bodies replaced by a space (newlines kept) so offsets and lines still point into the real file, and modules nested in those are expanded the same way, one run per nesting level. The result replaces the module's members. Drop it once a module's members include its impls, traits and nested modules with their own members.
+`_with_module_bodies` / `_expand_modules` in `src/codegrep/astgrep.py` (commit `f14fbd7`): each inline module body is outlined again over `--stdin` as if it were a file, with every byte outside the bodies replaced by a space (newlines kept) so offsets and lines still point into the real file, and modules nested in those are expanded the same way, one run per nesting level. The result replaces the module's members. Drop it once a module's members include its impls, traits and nested modules with their own members.
 
 ## Suggested fix upstream
 

@@ -56,7 +56,7 @@ rules:
       - pattern-not: '[..., "--", *($P or $D)]'
     metadata:
       rcp-origin: code-grep rcp run 2026-11-24, dash-leading path read as a flag
-  # Fixed 2026-10 in dfd5a69 (issue 14): five parsers took a path as `[^\s:]+`
+  # Fixed 2026-10 in a34994e (issue 14): five parsers took a path as `[^\s:]+`
   # or `[^:]+`, so a diagnostic in `My Project/a.py` or `C:\src\a.c` was dropped
   # and the log read as clean. `_FILE` allows both.
   - id: cg-diagnostic-path-use-file-fragment
@@ -65,10 +65,10 @@ rules:
     message: >-
       This `file` group cannot match a path with a space (`[^\s...]+`) or a
       Windows drive letter (`[^:]+`), so such diagnostics are dropped and the
-      log reads as clean. Use `diagnostics._FILE` (5 parsers fixed in dfd5a69).
+      log reads as clean. Use `diagnostics._FILE` (5 parsers fixed in a34994e).
     pattern-regex: \(\?P<file>(?:\[\^[^\]]*\\s[^\]]*\][+*]|\[\^:\][+*])
     metadata:
-      rcp-origin: code-grep fix dfd5a69 (known issue 14), 2026-11-24 expand
+      rcp-origin: code-grep fix a34994e (known issue 14), 2026-11-24 expand
   # Merged 2026-11-24: search._LANG_GLOBS and render._lexer_for were
   # hand-written copies of astgrep._EXT_LANG that had drifted. The first lacked
   # bash, css, haskell, html, json and yaml, so `cg find --lang css` filtered

@@ -10,7 +10,7 @@ observed, and each entry ends with what the fix was.
 
 ## ~~1. `cg find` does not validate its path, so a typo reads as "no matches"~~
 
-**Fixed** in `61a81a2`. Path validation moved out of `astgrep` into
+**Fixed** in `37fb79b`. Path validation moved out of `astgrep` into
 `codegrep.paths` — it is a property of every back end, not of ast-grep — and
 `search.raw_hits` now calls it, so `cg find` fails with `error: no such path`
 and exit 2 like every other subcommand. The ripgrep failure check was also
@@ -75,7 +75,7 @@ Observed with `cg 0.1.0`.
 
 ## ~~2. `cg find` regex flavour is undocumented, and a grep habit fails silently~~
 
-**Fixed** in `688abd6` (behaviour) and `317be41` (docs). README, SKILL.md and
+**Fixed** in `26f60ab` (behaviour) and `e204dca` (docs). README, SKILL.md and
 `cg find --help` now name the flavour and show both forms. Since the pattern is
 well-formed there is still nothing to flag at match time — so on an *empty*
 result the pattern is scanned for escapes that only mean something in BRE
@@ -109,7 +109,7 @@ Observed with `cg 0.1.0`.
 
 ## ~~3. `cg errors` silently drops ALL ruff output — its parser predates ruff's current default format~~
 
-**Fixed** in `0f11784`. `parse_ruff` now reads both the `concise` shape and the
+**Fixed** in `cd7f43e`. `parse_ruff` now reads both the `concise` shape and the
 default `full` shape, pairing each `CODE msg` head with the ` --> file:line:col`
 line after it (the rustc location regex, reused). Ruff's code-less
 `invalid-syntax:` diagnostics, which the old pattern dropped in *both* formats,
@@ -175,7 +175,7 @@ Observed with `cg 0.1.0`, ruff 0.15.20.
 
 ## ~~4. `cg find` rejects ripgrep's context and type flags, with no equivalent~~
 
-**Fixed** in `7358829`. `cg find` takes `-A`/`-B`/`-C N`, rendered grep-style with overlapping windows merged and gaps marked `--`, and carried in `--json` as `before`/`after` on each hit. `-t/--type` is an alias for `--lang`.
+**Fixed** in `e695d15`. `cg find` takes `-A`/`-B`/`-C N`, rendered grep-style with overlapping windows merged and gaps marked `--`, and carried in `--json` as `before`/`after` on each hit. `-t/--type` is an alias for `--lang`.
 
 `cg find` has no context-lines option, and the ripgrep spellings a grep habit reaches for fail with a usage error:
 
@@ -199,9 +199,9 @@ Observed with `cg 0.1.0`, 2026-09-23.
 
 ## ~~5. The global `cg` is a stale pipx snapshot, so fixes 1 and 2 never reached it~~
 
-**Fixed** in `d721c7f` and by reinstalling. The global `cg` is now `pipx install --editable .`, which the README recommends, so it tracks the working tree. `cg --version` also prints the directory the running code was loaded from, so a stale copy is visible. With pipx's uv backend `--force` does not replace the venv; it took `pipx uninstall code-grep` first.
+**Fixed** in `cb1355c` and by reinstalling. The global `cg` is now `pipx install --editable .`, which the README recommends, so it tracks the working tree. `cg --version` also prints the directory the running code was loaded from, so a stale copy is visible. With pipx's uv backend `--force` does not replace the venv; it took `pipx uninstall code-grep` first.
 
-`~/.local/bin/cg` is a regular (non-editable) pipx install. It predates commits `61a81a2` and `688abd6`, so the global command still has issue 1, which is struck through above as fixed. Both copies report the same version, so `--version` cannot tell them apart:
+`~/.local/bin/cg` is a regular (non-editable) pipx install. It predates commits `37fb79b` and `26f60ab`, so the global command still has issue 1, which is struck through above as fixed. Both copies report the same version, so `--version` cannot tell them apart:
 
 ```
 $ cg --version
@@ -227,7 +227,7 @@ Observed with `cg 0.1.0`, 2026-09-23.
 
 ## ~~6. `cg outline` on a shell script says "no symbols found" and exits 0~~
 
-**Fixed** in `8dc6747`. Cause: `ast-grep outline` (0.45.3) parses Bash but returns `items: []`, since it has no outline rules for it. `cg outline` now falls back, for languages listed in `_OUTLINE_FALLBACK_KIND` in `src/codegrep/astgrep.py`, to an `ast-grep scan` rule on `function_definition` and returns a flat list of functions (nested shell functions are not nested in the result). Other languages with the same gap, such as Haskell, still report empty.
+**Fixed** in `5bd52f3`. Cause: `ast-grep outline` (0.45.3) parses Bash but returns `items: []`, since it has no outline rules for it. `cg outline` now falls back, for languages listed in `_OUTLINE_FALLBACK_KIND` in `src/codegrep/astgrep.py`, to an `ast-grep scan` rule on `function_definition` and returns a flat list of functions (nested shell functions are not nested in the result). Other languages with the same gap, such as Haskell, still report empty.
 
 A bash script with a dozen functions outlines as empty, with the same message and exit code as a file that really has no definitions. Nothing says the language is unsupported, so the reader concludes the file has no functions and falls back to reading all of it.
 
@@ -247,7 +247,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-09-27.
 
 ## ~~7. `cg find` gives a decorator line no enclosing symbol~~
 
-**Fixed** in `d327403`. Cause: `ast-grep outline` spans a definition from the `def`, so the decorator line above it is outside every span. `annotate` in `src/codegrep/search.py` now resolves a hit whose text starts with `@` or `#[` to the next symbol that starts after it (`Outline.following`).
+**Fixed** in `ef50f2f`. Cause: `ast-grep outline` spans a definition from the `def`, so the decorator line above it is outside every span. `annotate` in `src/codegrep/search.py` now resolves a hit whose text starts with `@` or `#[` to the next symbol that starts after it (`Outline.following`).
 
 A match on a decorator line is printed with `-` as its enclosing symbol, the same as a module-level line, although the decorator belongs to the definition right below it. A sweep for cached or decorated functions (`@functools.cache`) then names none of the functions it found, and every hit needs a second `cg show F:N+1` to learn what it decorates.
 
@@ -269,7 +269,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-09-29.
 
 ## ~~8. `cg errors` finds nothing when lines carry ANSI colour codes~~
 
-**Fixed** in `46dabf8`. Cause: the parsers anchor on `^error`, and the escape sequences sat in front of it. `parse_all` in `src/codegrep/diagnostics.py` now reduces the input to plain text (`rich.text.Text.from_ansi`) before any parser runs.
+**Fixed** in `00bd9dd`. Cause: the parsers anchor on `^error`, and the escape sequences sat in front of it. `parse_all` in `src/codegrep/diagnostics.py` now reduces the input to plain text (`rich.text.Text.from_ansi`) before any parser runs.
 
 `docker build` (the legacy builder) wraps every line a `RUN` step writes to stderr in colour codes, so a failing `cargo build` inside a Dockerfile produces lines like `\033[0m\033[91merror[E0308]: ...`. `cg errors` does not strip them, matches nothing, and reports success:
 
@@ -291,7 +291,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-01.
 
 ## ~~9. `cg outline` / `cg show F@name` lose most functions in a C file that uses `Py_BEGIN_ALLOW_THREADS`~~
 
-**Fixed** in `cb0baa3`. Two causes, not one. (1) ast-grep's default C/C++ `function` outline rules (0.45.3 through 0.50.0) only match a `function_declarator` directly under `function_definition`, so every function returning a pointer or C++ reference (`PyObject *f(...)`, `int &g()`) is never listed; cg now passes `src/codegrep/outline_rules.yml` through `--outline-rules`. (2) The bare macros make tree-sitter read the next statement as a K&R function; for C/C++ files that use them, cg re-parses a copy via `--stdin` with each macro replaced by the brace or `;` it expands to, padded to the same width. psutil's C sources went from 206 to 366 functions. Upstream record: `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
+**Fixed** in `fb6af39`. Two causes, not one. (1) ast-grep's default C/C++ `function` outline rules (0.45.3 through 0.50.0) only match a `function_declarator` directly under `function_definition`, so every function returning a pointer or C++ reference (`PyObject *f(...)`, `int &g()`) is never listed; cg now passes `src/codegrep/outline_rules.yml` through `--outline-rules`. (2) The bare macros make tree-sitter read the next statement as a K&R function; for C/C++ files that use them, cg re-parses a copy via `--stdin` with each macro replaced by the brace or `;` it expands to, padded to the same width. psutil's C sources went from 206 to 366 functions. Upstream record: `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
 
 In psutil's `psutil/arch/osx/cpu.c` (7 top-level `PyObject *` functions, e.g. `psutil_per_cpu_times` at line 376), `cg outline` reports 4 symbols, two of which are `if` statements labelled `fn`, and every `PyObject *psutil_*` function is missing. `cg show F@name` then fails for them, and `cg show F:N` inside one says "no enclosing definition":
 
@@ -317,7 +317,7 @@ Observed with the global `cg`, 2026-10-11.
 
 ## ~~10. `name_column` matches the name as a substring, so a short name lands inside another word~~
 
-**Fixed** in `8fc6bb4`. `_name_column` became `_name_position` in `src/codegrep/astgrep.py`: it matches the name only as a whole identifier and searches every line of the symbol's span, not just the first, and `Symbol` gained a `name_line` that `position` and the outline's `line:col` use. The repro now prints `2:1      fn     b  [1-4]`. It falls back to the node's start only when the name is nowhere in the span.
+**Fixed** in `277b6b4`. `_name_column` became `_name_position` in `src/codegrep/astgrep.py`: it matches the name only as a whole identifier and searches every line of the symbol's span, not just the first, and `Symbol` gained a `name_line` that `position` and the outline's `line:col` use. The repro now prints `2:1      fn     b  [1-4]`. It falls back to the node's start only when the name is nowhere in the span.
 
 `_name_column` in `src/codegrep/astgrep.py` uses `str.find(name)` on the symbol's first line. When the name is not on that line (GNU-style C puts the return type on its own line), a short name can still match inside another identifier. For a function `b` defined as `PyObject *` / `b(PyObject *self) {`:
 
@@ -335,7 +335,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-11.
 
 ## ~~11. `cg find` drops ripgrep's complaint when part of the tree is unreadable~~
 
-**Fixed** in `c14951b`. Cause: `raw_hits` raised on rg's exit 2 only when there were no hits. It now logs rg's stderr as a warning when there are hits too.
+**Fixed** in `b3f8f34`. Cause: `raw_hits` raised on rg's exit 2 only when there were no hits. It now logs rg's stderr as a warning when there are hits too.
 
 Found while stress-testing the fix for issue 1. A tree with one unreadable directory returns the readable hits with exit 0, and nothing says part of it was never searched. ripgrep itself exits 2 and names the directory:
 
@@ -357,7 +357,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
 
 ## ~~12. `cg find` rejects `--fixed-strings`, `-w` and `--word-regexp`, and passes negative counts to rg~~
 
-**Fixed** in `78f8ebc`. They are now aliases of `--fixed` and `--word`, and `-A/-B/-C` below 0 or `-m` below 1 are usage errors.
+**Fixed** in `589d684`. They are now aliases of `--fixed` and `--word`, and `-A/-B/-C` below 0 or `-m` below 1 are usage errors.
 
 Next to issue 4: the fix there added ripgrep's context flags, but ripgrep's own names for the literal and whole-word options still fail, and cg spells whole-word `-W` where rg uses `-w`. A negative count got as far as rg and came back as an rg parse error:
 
@@ -376,7 +376,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
 
 ## ~~13. `cg errors` reads a log with CRLF line endings as "no diagnostics"~~
 
-**Fixed** in `ed86ded`. A regression from the fix for issue 8: `rich.text.Text.from_ansi` keeps only what follows the last `\r` on each line, so a CRLF line comes out empty. `parse_all` now replaces `\r\n` with `\n` before stripping colour. Upstream record: `.upstream-issues/rich-from-ansi-blanks-crlf-lines-2026-10-12.md` (Textualize/rich#4090).
+**Fixed** in `bf69bd4`. A regression from the fix for issue 8: `rich.text.Text.from_ansi` keeps only what follows the last `\r` on each line, so a CRLF line comes out empty. `parse_all` now replaces `\r\n` with `\n` before stripping colour. Upstream record: `.upstream-issues/rich-from-ansi-blanks-crlf-lines-2026-10-12.md` (Textualize/rich#4090).
 
 ```
 $ ruff check --output-format=concise bait.py | sed 's/$/\r/' | cg errors; echo "exit=$?"
@@ -392,7 +392,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), rich 15.0.0, 2026-10-12.
 
 ## ~~14. `cg errors` drops diagnostics for paths with spaces or drive letters, and eslint output for most file types~~
 
-**Fixed** in `dfd5a69`. The ruff concise, gcc, tsc and pytest parsers took the path as `[^\s:]+`-style runs, and rustc's `-->` line as `[^:]+`. They now share one pattern that allows spaces and a leading drive letter. The eslint header pattern only accepted `.js/.jsx/.ts/.tsx` made of `[\w./-]`; it now accepts any unindented line ending in an extension.
+**Fixed** in `a34994e`. The ruff concise, gcc, tsc and pytest parsers took the path as `[^\s:]+`-style runs, and rustc's `-->` line as `[^:]+`. They now share one pattern that allows spaces and a leading drive letter. The eslint header pattern only accepted `.js/.jsx/.ts/.tsx` made of `[\w./-]`; it now accepts any unindented line ending in an extension.
 
 Stress-testing issue 3: against real ruff output for two files, `my dir/bait.py` and `syn.py`, concise format reports only the two from `syn.py`:
 
@@ -409,7 +409,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), ruff 0.16.6, 2026-10-12.
 
 ## ~~15. `cg errors` parses nothing from ruff's `grouped` or `pylint` formats~~
 
-**Fixed** in `d86a8f8`. Both formats now have parsers.
+**Fixed** in `14afe3e`. Both formats now have parsers.
 
 ```
 $ ruff check --output-format=grouped "my dir/bait.py" syn.py | cg errors
@@ -424,7 +424,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), ruff 0.16.6, 2026-10-12.
 
 ## ~~16. `cg outline` says "no symbols found" for an extensionless script, or for any file it cannot parse~~
 
-**Fixed** in `520b8e5`. ast-grep infers the language from the file name alone and silently leaves out a file it cannot place. A file named explicitly but missing from ast-grep's result is now outlined by content in the language its `#!` line names. Without a shebang it fails with exit 2 and says to pass `--lang`. The shell fallback scan now reads the file through `--stdin`, because ast-grep skips a path whose extension does not match the rule's language, even with `--lang`.
+**Fixed** in `c560ac6`. ast-grep infers the language from the file name alone and silently leaves out a file it cannot place. A file named explicitly but missing from ast-grep's result is now outlined by content in the language its `#!` line names. Without a shebang it fails with exit 2 and says to pass `--lang`. The shell fallback scan now reads the file through `--stdin`, because ast-grep skips a path whose extension does not match the rule's language, even with `--lang`.
 
 Next to issue 6: the same false "no symbols found", exit 0, for scripts in `bin/` and for files in no language at all, while `cg show` on the same file already said "no parseable structure":
 
@@ -446,7 +446,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), ast-grep 0.45.3, 2026-10-12
 
 ## ~~17. `cg find` misattributes multi-line decorators and TypeScript decorators~~
 
-**Fixed** in `f5e9aac`. A hit is now traced back to the line its decorator opened on. If the enclosing symbol's span already starts there, as with TypeScript classes, that symbol is the answer. Otherwise it is the next symbol to start within the same scope.
+**Fixed** in `7c3d802`. A hit is now traced back to the line its decorator opened on. If the enclosing symbol's span already starts there, as with TypeScript classes, that symbol is the answer. Otherwise it is the next symbol to start within the same scope.
 
 Stress-testing issue 7, whose fix only looked at lines that themselves start with `@` or `#[`:
 
@@ -470,7 +470,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
 
 ## ~~18. `cg outline` misses `T ***f`, misnames a function returning a function pointer, and lists no inline C++ methods~~
 
-**Fixed** in `7aedb14`. The supplemental rules now descend through any number of pointer and reference wrappers. A parenthesized declarator name is reduced to its identifier, and a member rule lists C++ methods defined in the class body. Recorded in `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
+**Fixed** in `b5d406e`. The supplemental rules now descend through any number of pointer and reference wrappers. A parenthesized declarator name is reduced to its identifier, and a member rule lists C++ methods defined in the class body. Recorded in `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
 
 Stress-testing issue 9:
 
@@ -493,7 +493,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), ast-grep 0.45.3, 2026-10-12
 
 ## ~~19. `cg outline` positions a symbol on its name used as a type, tag or string~~
 
-**Fixed** in `22347c7`. Matches inside quotes are skipped. On the first match's line and the next, an occurrence followed by `(`, `<`, `{`, `:`, `=`, `;` or the end of the line wins over the first occurrence.
+**Fixed** in `3dc46c5`. Matches inside quotes are skipped. On the first match's line and the next, an occurrence followed by `(`, `<`, `{`, `:`, `=`, `;` or the end of the line wins over the first occurrence.
 
 Stress-testing issue 10, whose fix took the first whole-word occurrence in the span:
 
@@ -513,7 +513,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
 
 ## ~~20. `cg show` cannot read a file whose extension ast-grep does not know, and has no `--lang` to name it~~
 
-**Fixed** in `34ba7ff`. `cg show` takes `--lang`/`-l`, passed through `resolve` in `src/codegrep/show.py` to the outline as `cg outline --lang` does. On the repro, `cg show -l python …/list.codon:68` now prints `68-72  fn __getitem__ (enclosing method __getitem__, 5 lines)` and `@__iter__` prints `209-215`. An invalid or grammar-less `--lang` exits 2 instead of printing a window. Without `--lang`, the `@SYMBOL` error and the window's reason (`language not recognised, pass --lang`) both name the flag.
+**Fixed** in `210576e`. `cg show` takes `--lang`/`-l`, passed through `resolve` in `src/codegrep/show.py` to the outline as `cg outline --lang` does. On the repro, `cg show -l python …/list.codon:68` now prints `68-72  fn __getitem__ (enclosing method __getitem__, 5 lines)` and `@__iter__` prints `209-215`. An invalid or grammar-less `--lang` exits 2 instead of printing a window. Without `--lang`, the `@SYMBOL` error and the window's reason (`language not recognised, pass --lang`) both name the flag.
 
 Codon's standard library is Python syntax in `.codon` files. `cg outline` reads it once told the language, but `cg show` has no such option, so it falls back to a line window and `FILE@SYMBOL` fails outright:
 
@@ -540,7 +540,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-14.
 
 ## ~~21. `cg show FILE@NAME` does not find a C++ method by its bare name, though the error lists it qualified~~
 
-**Fixed** in `8cbb6b2`. `_find_symbol` in `src/codegrep/show.py` falls back, after exact and dotted matches, to the one symbol whose name ends in `::NAME`. On the repro, `cg show …/scoping.cpp@visitName` prints `867-945  fn ScopingVisitor::visitName`. When several scopes define the name (`Visitor::visitCall`, `Printer::visitCall`), it exits 2 with `symbol 'visitCall' is ambiguous` and lists both, instead of the truncated `Known:` list.
+**Fixed** in `0d1c45f`. `_find_symbol` in `src/codegrep/show.py` falls back, after exact and dotted matches, to the one symbol whose name ends in `::NAME`. On the repro, `cg show …/scoping.cpp@visitName` prints `867-945  fn ScopingVisitor::visitName`. When several scopes define the name (`Visitor::visitCall`, `Printer::visitCall`), it exits 2 with `symbol 'visitCall' is ambiguous` and lists both, instead of the truncated `Known:` list.
 
 In a C++ file, `@NAME` only matches the qualified out-of-line name. The error message lists the symbol it could have matched, so the lookup knows the method exists:
 
@@ -560,7 +560,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-15.
 
 ## ~~22. `cg show FILE:N` on a trait impl inside a nested Rust `mod` returns the whole module, and `cg outline` lists none of its impls~~
 
-**Fixed** in `bb09cd6`. `_with_module_bodies` in `src/codegrep/astgrep.py` outlines each inline module body again as if it were a file, with everything outside the bodies blanked so byte offsets and lines are unchanged, and recurses into modules nested in those. On the repro, `cg show …/item.rs:3060` prints `3060-3070  impl ItemFn (enclosing object ItemFn, 11 lines)`, and `cg outline` lists every impl in `mod printing` with its `to_tokens`. A bodiless `mod name;` and directory outlines are left as they were.
+**Fixed** in `f14fbd7`. `_with_module_bodies` in `src/codegrep/astgrep.py` outlines each inline module body again as if it were a file, with everything outside the bodies blanked so byte offsets and lines are unchanged, and recurses into modules nested in those. On the repro, `cg show …/item.rs:3060` prints `3060-3070  impl ItemFn (enclosing object ItemFn, 11 lines)`, and `cg outline` lists every impl in `mod printing` with its `to_tokens`. A bodiless `mod name;` and directory outlines are left as they were.
 
 syn's `src/item.rs` keeps its `ToTokens` impls in `mod printing { ... }`. Line 3060 is `impl ToTokens for ItemFn {`, but `cg show` resolves it to the enclosing module (559 lines), and `cg outline` stops at the module:
 
@@ -582,7 +582,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-18.
 
 ## ~~23. `.hlsl` and `.hlsli` files are not mapped to a language, so `cg outline` refuses them and `cg find` cannot name enclosing symbols~~
 
-**Fixed** in `83d6476`. `.hlsl` and `.hlsli` map to `cpp` in `_EXT_LANG` (`src/codegrep/astgrep.py`) and `_LANG_GLOBS` (`src/codegrep/search.py`). Since ast-grep skips an extension it was not built with even under `--lang`, a bundled `src/codegrep/sgconfig.yml` adds them through `languageGlobs` and is passed with `--config` to every ast-grep call. File and directory outlines, `cg ast` and `cg find --lang cpp` now reach shaders, and `cg find GetTerrainHeight` names `fn main` as the enclosing symbol.
+**Fixed** in `2dddf06`. `.hlsl` and `.hlsli` map to `cpp` in `_EXT_LANG` (`src/codegrep/astgrep.py`) and `_LANG_GLOBS` (`src/codegrep/search.py`). Since ast-grep skips an extension it was not built with even under `--lang`, a bundled `src/codegrep/sgconfig.yml` adds them through `languageGlobs` and is passed with `--config` to every ast-grep call. File and directory outlines, `cg ast` and `cg find --lang cpp` now reach shaders, and `cg find GetTerrainHeight` names `fn main` as the enclosing symbol.
 
 HLSL is C-like and parses usefully as C++, but `cg` does not map the extensions, so every shader file needs `--lang` spelled out:
 
@@ -608,7 +608,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-20.
 
 ## ~~24. `cg show FILE@name` on a C++ member declared in-class and defined out of line returns the one-line declaration, labelled "definition"~~
 
-**Fixed** in `943ff63`. `_out_of_line` in `src/codegrep/show.py`: when an exact or dotted match is a member of `Parent` and the outline has `Parent::name` (or `…::Parent::name`), that out-of-line definition is returned, since C++ forbids defining a member twice. On the repro shape, `@parse` prints `8-12  fn TableParser::parse`; a member with an inline body (`@count`) and a lookalike scope (`OtherTableParser::parse` is not `TableParser::parse`) are unchanged.
+**Fixed** in `ee2a8f6`. `_out_of_line` in `src/codegrep/show.py`: when an exact or dotted match is a member of `Parent` and the outline has `Parent::name` (or `…::Parent::name`), that out-of-line definition is returned, since C++ forbids defining a member twice. On the repro shape, `@parse` prints `8-12  fn TableParser::parse`; a member with an inline body (`@count`) and a lookalike scope (`OtherTableParser::parse` is not `TableParser::parse`) are unchanged.
 
 When a struct declares a member function and the definition follows outside the class
 (`CreatureTable CreatureTableParser::parse(...) { ... }`), the bare name resolves to the in-class
@@ -637,7 +637,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-20.
 
 ## ~~25. redscript (`.script`, `.reds`) is not mapped to a language, and `--lang swift` names every function `tion`~~
 
-**Fixed** in `d9ebe48`. `.script` and `.reds` map to `swift` in `_EXT_LANG`, `_LANG_GLOBS` and `sgconfig.yml`. Before ast-grep parses one, `src/codegrep/redscript.py` rewrites its declarations into the nearest Swift (`function`/`event`/`cast`/`operator` headers, modifiers Swift lacks, `extends`, `default`/`hint` fields, `weak<T>`, `T[ 8 ]`, attribute lines, enum members) and empties function bodies, line for line, so nothing inside a body can end the class. Signatures are read back from the real file, and a directory outline lists every top-level name, since redscript marks no type `public`. On all 2077 files of `Cyberpunk-Scripts` it recovers every one of the 53748 function, event, class, struct and enum declarations; `cg show FILE@OnGameAttach` returns lines 62-83.
+**Fixed** in `5ae01fa`. `.script` and `.reds` map to `swift` in `_EXT_LANG`, `_LANG_GLOBS` and `sgconfig.yml`. Before ast-grep parses one, `src/codegrep/redscript.py` rewrites its declarations into the nearest Swift (`function`/`event`/`cast`/`operator` headers, modifiers Swift lacks, `extends`, `default`/`hint` fields, `weak<T>`, `T[ 8 ]`, attribute lines, enum members) and empties function bodies, line for line, so nothing inside a body can end the class. Signatures are read back from the real file, and a directory outline lists every top-level name, since redscript marks no type `public`. On all 2077 files of `Cyberpunk-Scripts` it recovers every one of the 53748 function, event, class, struct and enum declarations; `cg show FILE@OnGameAttach` returns lines 62-83.
 
 Cyberpunk 2077's decompiled scripts (`CDPR-Modding-Documentation/Cyberpunk-Scripts`, 2077 `.script` files) and redscript mods (`.reds`) use a Swift-like syntax: `public export function OnGameAttach()`, `class NPCStatesComponent extends AINPCStatesComponent`. `cg` refuses them without `--lang`, and the nearest grammar mis-parses the `function` keyword:
 
@@ -664,7 +664,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
 
 ## ~~26. `cg find` rejects `-n` and `-r`, the two flags of the `grep -rn` habit it replaces~~
 
-**Fixed** in `9cdff05`. `-n`/`--line-number` and `-r`/`-R`/`--recursive` are hidden options of `cg find` that change nothing, so `cg find -rn PAT` prints the same as `cg find PAT`.
+**Fixed** in `3fbb5ad`. `-n`/`--line-number` and `-r`/`-R`/`--recursive` are hidden options of `cg find` that change nothing, so `cg find -rn PAT` prints the same as `cg find PAT`.
 
 `cg find` is advertised as the replacement for `grep -rn`, and #4 and #12 already accept grep's context, type, `-F` and `-w` flags. The two flags in the habit itself are still usage errors, though `cg find` always recurses and always prints line numbers:
 
@@ -686,7 +686,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
 
 ## ~~27. `.h` is outlined as C, so every C++ `enum class` in a header is named `class` and loses its range~~
 
-**Fixed** in `d565ccd`. A `.h` that ast-grep outlines as C is re-parsed as C++ when a `.cpp`, `.cc`, `.cxx` or `.c++` of the same name sits beside it, or, with no `.c` beside it, when its code (comments and string literals dropped) has `namespace`, `template <`, an access label, `using namespace`, `enum class`, a class definition, `std::` or an extensionless standard include. The outline then says `Cpp` and lists what `--lang cpp` gave in the record above (`ACTOR_LIFE_STATE [7-18]` with its enumerators); checked on a trimmed copy of `ActorState.h` in `tests/fixtures/cpp_header`, not on the CommonLibSSE-NG tree. `--lang c` is never overridden. Of CPython's 647 headers, 4 switch, all dual C/C++ headers with the same symbols under either grammar; sqlite and libseccomp switch none.
+**Fixed** in `7f018b2`. A `.h` that ast-grep outlines as C is re-parsed as C++ when a `.cpp`, `.cc`, `.cxx` or `.c++` of the same name sits beside it, or, with no `.c` beside it, when its code (comments and string literals dropped) has `namespace`, `template <`, an access label, `using namespace`, `enum class`, a class definition, `std::` or an extensionless standard include. The outline then says `Cpp` and lists what `--lang cpp` gave in the record above (`ACTOR_LIFE_STATE [7-18]` with its enumerators); checked on a trimmed copy of `ActorState.h` in `tests/fixtures/cpp_header`, not on the CommonLibSSE-NG tree. `--lang c` is never overridden. Of CPython's 647 headers, 4 switch, all dual C/C++ headers with the same symbols under either grammar; sqlite and libseccomp switch none.
 
 A C++ header is parsed with the C grammar by default. In C++-only syntax the C parser recovers badly: `enum class ACTOR_LIFE_STATE : std::uint32_t { ... }` comes out as an `enum` named `class`, with no line range and none of its enumerators. CommonLibSSE-NG's `include/RE/` (a few thousand `.h` files, all C++) is affected throughout:
 
@@ -711,7 +711,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
 
 ## ~~28. GDScript (`.gd`) is not supported, and `--lang python` gives a near-empty outline that looks valid~~
 
-**Fixed** in `1f02035`. `src/codegrep/gdscript.py` outlines `.gd` files (and any file named with `--lang gdscript`) with py-tree-sitter and the `tree-sitter-gdscript` wheel: `class_name`, signals, enums, constants, variables, functions and inner classes with their members. Directories are walked for `.gd` files with `rg --files`. `cg show` and `cg find` follow from the outline, `cg find --lang gdscript` globs `*.gd`, and `cg ast` refuses GDScript with a reason, since ast-grep still cannot parse it. `cg outline main.gd` lists 82 symbols; the project's directory outline, 595. py-tree-sitter is held below 0.26, whose 0.26.0 release segfaults walking the tree (`.upstream-issues/py-tree-sitter-point-use-after-free-segfault-2026-11-03.md`).
+**Fixed** in `618db51`. `src/codegrep/gdscript.py` outlines `.gd` files (and any file named with `--lang gdscript`) with py-tree-sitter and the `tree-sitter-gdscript` wheel: `class_name`, signals, enums, constants, variables, functions and inner classes with their members. Directories are walked for `.gd` files with `rg --files`. `cg show` and `cg find` follow from the outline, `cg find --lang gdscript` globs `*.gd`, and `cg ast` refuses GDScript with a reason, since ast-grep still cannot parse it. `cg outline main.gd` lists 82 symbols; the project's directory outline, 595. py-tree-sitter is held below 0.26, whose 0.26.0 release segfaults walking the tree (`.upstream-issues/py-tree-sitter-point-use-after-free-segfault-2026-11-03.md`).
 
 Godot's GDScript has no grammar in `cg`. Outlining a `.gd` file fails, and the nearest-looking override parses it as Python, which recovers on two top-level lines and silently drops every `func`:
 
@@ -732,7 +732,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-28.
 
 ## ~~29. A C prototype is missing from the outline, and each `struct T` parameter in it is listed as a struct, all at the first one's column~~
 
-**Fixed** in `beee7da`. `cg-c-prototype` and `cg-cpp-prototype` in `src/codegrep/outline_rules.yml` list a top-level declaration whose declarator is a function's own, directly or under pointer or reference wrappers, so `int point_dist(...)` and `const char *name_of(...)` are listed; `int (*fp)(int);` stays a variable and a prototype inside a function body is not listed. In C, the bundled `c-global-variable` rule claims `char *f(void);` first as a variable, and `_c_family_items` in `src/codegrep/astgrep.py` re-kinds it. The same function drops a struct, union, enum or class specifier with no body unless it is a whole forward declaration (`struct opaque;`). The repro now lists `struct point` and `fn point_dist` (3:5). On CPython 3.14's 306 installed headers: 3,243 prototypes added, 375 re-kinded from variable, 218 struct and 5 enum references dropped, none of them definitions; on libstdc++'s `bits/`, 748 added and 68 references dropped. The bundled-rule gaps are recorded in `.upstream-issues/ast-grep-outline-c-prototypes-missing-and-type-references-listed-2026-11-04.md`.
+**Fixed** in `1eefb03`. `cg-c-prototype` and `cg-cpp-prototype` in `src/codegrep/outline_rules.yml` list a top-level declaration whose declarator is a function's own, directly or under pointer or reference wrappers, so `int point_dist(...)` and `const char *name_of(...)` are listed; `int (*fp)(int);` stays a variable and a prototype inside a function body is not listed. In C, the bundled `c-global-variable` rule claims `char *f(void);` first as a variable, and `_c_family_items` in `src/codegrep/astgrep.py` re-kinds it. The same function drops a struct, union, enum or class specifier with no body unless it is a whole forward declaration (`struct opaque;`). The repro now lists `struct point` and `fn point_dist` (3:5). On CPython 3.14's 306 installed headers: 3,243 prototypes added, 375 re-kinded from variable, 218 struct and 5 enum references dropped, none of them definitions; on libstdc++'s `bits/`, 748 added and 68 references dropped. The bundled-rule gaps are recorded in `.upstream-issues/ast-grep-outline-c-prototypes-missing-and-type-references-listed-2026-11-04.md`.
 
 A top-level function declaration (a prototype, as in every header) is not outlined. The `struct point` types in its parameter list are, one per parameter, with no range, and both are placed on the first parameter's `struct`:
 
@@ -756,7 +756,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-03.
 
 ## ~~30. `.svelte` files cannot be outlined without `--lang`, and with `--lang typescript` the markup is silently missing~~
 
-**Fixed** in `49240c5`, with `bd1d58d` for the props. `src/codegrep/svelte.py` finds the `<script>` bodies with tree-sitter-svelte; ast-grep outlines them from stdin as their own language (`lang="ts"`, else JavaScript) with the rest of the file blanked, so lines and columns are the real file's. `{#snippet}` blocks are listed as definitions (kind `snippet`), also when passed to a child component, and a nested one is its parent's member. The header says `Svelte`, and `--lang typescript` or `javascript` on a `.svelte` still reads it as a component. Props destructured from `$props()` were missing too, since ast-grep lists no destructured binding in any TypeScript or JavaScript file; `bd1d58d` lists each one (`.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`). Directory outlines walk `.svelte` files, `cg find --lang svelte` searches them, and `cg ast` refuses them with a reason. `src/App.svelte` there now outlines to 54 symbols under `Svelte`. On 314 local components no script definition that `--lang typescript` found is lost (the differences are 3 corrupt files, `{@const}` template locals and markup misread as TypeScript), and 242 destructured bindings are added.
+**Fixed** in `af28ec0`, with `e90222f` for the props. `src/codegrep/svelte.py` finds the `<script>` bodies with tree-sitter-svelte; ast-grep outlines them from stdin as their own language (`lang="ts"`, else JavaScript) with the rest of the file blanked, so lines and columns are the real file's. `{#snippet}` blocks are listed as definitions (kind `snippet`), also when passed to a child component, and a nested one is its parent's member. The header says `Svelte`, and `--lang typescript` or `javascript` on a `.svelte` still reads it as a component. Props destructured from `$props()` were missing too, since ast-grep lists no destructured binding in any TypeScript or JavaScript file; `e90222f` lists each one (`.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`). Directory outlines walk `.svelte` files, `cg find --lang svelte` searches them, and `cg ast` refuses them with a reason. `src/App.svelte` there now outlines to 54 symbols under `Svelte`. On 314 local components no script definition that `--lang typescript` found is lost (the differences are 3 corrupt files, `{@const}` template locals and markup misread as TypeScript), and 242 destructured bindings are added.
 
 Seen 2026-11-04 in a Svelte GUI crate (`crates/app-gui`), cg 0.1.0:
 
@@ -778,7 +778,7 @@ Why it matters: the error suggests `--lang` as the fix, and the output then look
 
 ## ~~31. `cg errors` reports "No diagnostics" and exits 0 for a `cargo test` log with a failing test~~
 
-**Fixed** in `68a8a22`. `parse_rustc` reports each panic at its `panicked at file:line:col` location, with the Rust 1.73+ message from the next lines, or the pre-1.73 quoted message (one line or several), and with or without the thread id. A panic is named after the `---- NAME stdout ----` section it is in, so a doctest's, which panics on thread `main`, is reported once under the doctest's name. A failing test with no panic (one returning `Err`) is reported without a location, with its `Error:` line. cargo's `test failed, to rerun pass --lib` is dropped. The repro now gives `error crates/app-core/tests/embedded_ledger.rs:24:5 ledger_docs_are_current docs/ledger.md is out of date`; checked on rustc 1.101.0-nightly logs of `cargo test`, `cargo test -q` and a doctest (`tests/fixtures/diagnostics/cargo-test-*.txt`). The exit code is still 0 even when errors are reported, which is recorded as 35.
+**Fixed** in `e9daeab`. `parse_rustc` reports each panic at its `panicked at file:line:col` location, with the Rust 1.73+ message from the next lines, or the pre-1.73 quoted message (one line or several), and with or without the thread id. A panic is named after the `---- NAME stdout ----` section it is in, so a doctest's, which panics on thread `main`, is reported once under the doctest's name. A failing test with no panic (one returning `Err`) is reported without a location, with its `Error:` line. cargo's `test failed, to rerun pass --lib` is dropped. The repro now gives `error crates/app-core/tests/embedded_ledger.rs:24:5 ledger_docs_are_current docs/ledger.md is out of date`; checked on rustc 1.101.0-nightly logs of `cargo test`, `cargo test -q` and a doctest (`tests/fixtures/diagnostics/cargo-test-*.txt`). The exit code is still 0 even when errors are reported, which is recorded as 35.
 
 Seen 2026-11-04 in a Rust workspace, cg 0.1.0. The log is `cargo test -q --workspace`, which exited 101 with one failure:
 
@@ -796,7 +796,7 @@ Why it matters: Rust test failures are the most common thing piped into it after
 
 ## ~~32. A C++ name that spans lines, or follows an unexpanded macro, is outlined with the newline and the type in it~~
 
-**Fixed** in `23b1a6a`. `src/codegrep/cdecl.py` cleans every C and C++ item and member name: comments and preprocessor lines inside it are dropped, a line break after `::` is joined, and the last token outside `<>`, `()` and `[]` is kept, so a macro-shifted return type falls away; an operator keeps all its words and its class (`A::operator new`). A rejoined qualified name is positioned at its last part. The repro now lists `basic_string<T>::swap` (5:3) and `minmax` (9:3), and `cg show names.hpp@swap` returns the out-of-line definition: `_out_of_line` in `src/codegrep/show.py` now compares names without template arguments, which also fixes a class template member defined out of line on one line. Across libstdc++'s `bits/` and CPython's headers, 0 of 19,330 names hold a newline or whitespace outside brackets other than in an operator name.
+**Fixed** in `fc84485`. `src/codegrep/cdecl.py` cleans every C and C++ item and member name: comments and preprocessor lines inside it are dropped, a line break after `::` is joined, and the last token outside `<>`, `()` and `[]` is kept, so a macro-shifted return type falls away; an operator keeps all its words and its class (`A::operator new`). A rejoined qualified name is positioned at its last part. The repro now lists `basic_string<T>::swap` (5:3) and `minmax` (9:3), and `cg show names.hpp@swap` returns the out-of-line definition: `_out_of_line` in `src/codegrep/show.py` now compares names without template arguments, which also fixes a class template member defined out of line on one line. Across libstdc++'s `bits/` and CPython's headers, 0 of 19,330 names hold a newline or whitespace outside brackets other than in an operator name.
 
 Seen 2026-11-04 while checking 29 on libstdc++'s `bits/` headers, cg 0.1.0:
 
@@ -822,7 +822,7 @@ Why it matters: the name is the lookup key for `cg show` and the text an LSP cal
 
 ## ~~33. C typedefs, function-pointer variables, and a struct defined in a variable's declaration are not outlined~~
 
-**Fixed** in `34c5a3a`. `cg-c-typedef` in `src/codegrep/outline_rules.yml` lists a typedef as a `type` named by its declarator (also through `*`, `[N]` and a function pointer's parentheses), with an anonymous body's fields and enumerators, and any named struct defined in it, as members. A typedef of a named struct with a body keeps the struct's own item and adds the typedef name beside it (`cg-c-typedef-name`). `cg-c-function-pointer-variable` lists `handler`, with or without an initializer, and `cg-c-prototype` now also lists a function returning a function pointer. `_specifiers_in_variables` in `src/codegrep/astgrep.py` re-outlines a struct defined in a variable's declaration, so `struct node` is listed before `head`. The repro now lists `point_t`, `anon_t`, `cmp_fn`, `node` and `handler`. CPython 3.14's headers gain 584 typedefs. C++ typedefs and `using` aliases are not covered.
+**Fixed** in `b37d310`. `cg-c-typedef` in `src/codegrep/outline_rules.yml` lists a typedef as a `type` named by its declarator (also through `*`, `[N]` and a function pointer's parentheses), with an anonymous body's fields and enumerators, and any named struct defined in it, as members. A typedef of a named struct with a body keeps the struct's own item and adds the typedef name beside it (`cg-c-typedef-name`). `cg-c-function-pointer-variable` lists `handler`, with or without an initializer, and `cg-c-prototype` now also lists a function returning a function pointer. `_specifiers_in_variables` in `src/codegrep/astgrep.py` re-outlines a struct defined in a variable's declaration, so `struct node` is listed before `head`. The repro now lists `point_t`, `anon_t`, `cmp_fn`, `node` and `handler`. CPython 3.14's headers gain 584 typedefs. C++ typedefs and `using` aliases are not covered.
 
 Seen 2026-11-04 while fixing 29, cg 0.1.0:
 
@@ -845,7 +845,7 @@ Why it matters: the outline looks complete, and `cg show types.h@anon_t` finds n
 
 ## ~~34. A TypeScript type alias is outlined as a `struct`, and a typed `let` as a `const`~~
 
-**Fixed** in `6baf04b`. `_js_kind` in `src/codegrep/astgrep.py` kinds a type alias `type`, so `--kind type` finds it, and kinds every constant or variable by its declaration's own keyword: the one at the item's start, the one right before a first declarator, or, for a later declarator, the keyword of the declaration range from an `ast-grep scan`, so a `let` inside a string literal earlier in the statement does not mislead it. The repro now lists `type Rating` and `var typed`. On 314 local Svelte components, 21 type aliases changed from `class` to `type` and typed `let`s from `const` to `var`; nothing else changed.
+**Fixed** in `49a361b`. `_js_kind` in `src/codegrep/astgrep.py` kinds a type alias `type`, so `--kind type` finds it, and kinds every constant or variable by its declaration's own keyword: the one at the item's start, the one right before a first declarator, or, for a later declarator, the keyword of the declaration range from an `ast-grep scan`, so a `let` inside a string literal earlier in the statement does not mislead it. The repro now lists `type Rating` and `var typed`. On 314 local Svelte components, 21 type aliases changed from `class` to `type` and typed `let`s from `const` to `var`; nothing else changed.
 
 Seen 2026-11-04 while fixing 30, cg 0.1.0:
 
@@ -859,7 +859,7 @@ kinds.ts TypeScript
 exit=0
 ```
 
-`--json` gives `"kind": "class"`, `"raw_kind": "struct"` for `Rating`, so `cg outline --kind type` leaves it out and `--kind class` includes it. ast-grep's `ts-top-level-const-typed` rule does not check the keyword, which is why `typed` is a constant (recorded in `.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`; destructured bindings were fixed in `bd1d58d`, a plain typed `let` was not).
+`--json` gives `"kind": "class"`, `"raw_kind": "struct"` for `Rating`, so `cg outline --kind type` leaves it out and `--kind class` includes it. ast-grep's `ts-top-level-const-typed` rule does not check the keyword, which is why `typed` is a constant (recorded in `.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`; destructured bindings were fixed in `e90222f`, a plain typed `let` was not).
 
 **Severity:** low. The name and position are right; the kind is wrong.
 
@@ -867,7 +867,7 @@ Why it matters: kind filters (`--kind`) silently include or drop these symbols.
 
 ## ~~35. `cg errors` exits 0 when it reports errors~~
 
-**Fixed** in `84d83a4`. `cg errors` exits 1 when it reports at least one error (with `--json` too, and after `--no-warnings`), 0 when it reports only warnings and notes or nothing, and 2 on a usage error, as linters do; `--help` says so. Chosen over grep's convention (0 on a match) because the command reports problems rather than matches, and `cmd 2>&1 | cg errors && next` should stop on a broken build.
+**Fixed** in `05798ab`. `cg errors` exits 1 when it reports at least one error (with `--json` too, and after `--no-warnings`), 0 when it reports only warnings and notes or nothing, and 2 on a usage error, as linters do; `--help` says so. Chosen over grep's convention (0 on a match) because the command reports problems rather than matches, and `cmd 2>&1 | cg errors && next` should stop on a broken build.
 
 
 Seen 2026-11-04 while fixing 31, cg 0.1.0:
@@ -887,7 +887,7 @@ Why it matters: `cg errors` replaces a `grep '^error'` filter, and `grep -q '^er
 
 ## ~~36. TypeScript and JavaScript `var` declarations are not outlined~~
 
-**Fixed** in `17ed1da`. `cg-JS_ID-var` and `cg-JS_ID-var-function` in `src/codegrep/outline_rules_js.yml` list a top-level `var` declarator as a variable, or as a function when its value is an arrow or function expression; one in a function body or a `for` head is not listed. The JavaScript-family rules are now written once and expanded per language into a content-hashed file under `~/.cache/codegrep`. The destructuring rules moved there and now say `isExported` only inside an `export_statement`, so a directory outline (exports only) no longer lists unexported bindings. The repro now lists `v` and `w`.
+**Fixed** in `81e1a06`. `cg-JS_ID-var` and `cg-JS_ID-var-function` in `src/codegrep/outline_rules_js.yml` list a top-level `var` declarator as a variable, or as a function when its value is an arrow or function expression; one in a function body or a `for` head is not listed. The JavaScript-family rules are now written once and expanded per language into a content-hashed file under `~/.cache/codegrep`. The destructuring rules moved there and now say `isExported` only inside an `export_statement`, so a directory outline (exports only) no longer lists unexported bindings. The repro now lists `v` and `w`.
 
 Seen 2026-11-04 while fixing 34, cg 0.1.0:
 
@@ -906,7 +906,7 @@ Why it matters: "no symbols found" reads as an empty file.
 
 ## ~~37. A C++ method declared in a class that returns a pointer or reference is listed as a field~~
 
-**Fixed** in `25c557d`. `_cpp_members` in `src/codegrep/astgrep.py` re-kinds a field member whose name is followed by `(` in its declaration as a method, and a method named in parentheses (a function-pointer field, which ast-grep listed as a method named `(*cb)`) as a field named by its last identifier; `cg-cpp-pointer-member-method` lists pointer-returning methods no default rule matches, such as `void *operator new(size_t)`. The repro now lists `f`, `g` and `h` as methods. libstdc++ `bits/`: 69 members field to method, 33 operators added, each checked by its declaration line.
+**Fixed** in `a1fd3ad`. `_cpp_members` in `src/codegrep/astgrep.py` re-kinds a field member whose name is followed by `(` in its declaration as a method, and a method named in parentheses (a function-pointer field, which ast-grep listed as a method named `(*cb)`) as a field named by its last identifier; `cg-cpp-pointer-member-method` lists pointer-returning methods no default rule matches, such as `void *operator new(size_t)`. The repro now lists `f`, `g` and `h` as methods. libstdc++ `bits/`: 69 members field to method, 33 operators added, each checked by its declaration line.
 
 Seen 2026-11-04 while fixing 32, cg 0.1.0:
 
@@ -930,7 +930,7 @@ Why it matters: the member is listed, so nothing looks missing, but under the wr
 
 ## ~~38. C++ typedefs and `using` aliases are not outlined~~
 
-**Fixed** in `85a8866`. Found 2026-11-04 after 33, which covered C only, cg 0.1.0:
+**Fixed** in `749137f`. Found 2026-11-04 after 33, which covered C only, cg 0.1.0:
 
 ```
 $ printf 'typedef int myint;\nusing V = std::vector<int>;\nstruct C { using value_type = int; typedef int size_type; };\n' > a.hpp
@@ -945,7 +945,7 @@ Neither the typedef, the alias nor the member aliases were listed; ast-grep 0.51
 
 ## ~~39. `cg show FILE@name` fails for names with `~`, `<`, `'`, `$` or `@`~~
 
-**Fixed** in `1b5c71b`. Found 2026-11-04 by an outline sweep over local source checkouts, cg 0.1.0:
+**Fixed** in `3e7077c`. Found 2026-11-04 by an outline sweep over local source checkouts, cg 0.1.0:
 
 ```
 $ cg show Chrome.cpp@Chrome::~Chrome; echo "exit=$?"
@@ -959,7 +959,7 @@ The same for `@operator<<`, `@Wrap<T>`, `@PerlConfig<'_>` and `@$` (a JS identif
 
 ## ~~40. An empty or non-UTF-8 file "does not recognise its language"~~
 
-**Fixed** in `ae75171`. Found 2026-11-04 by the sweep, cg 0.1.0:
+**Fixed** in `4a4e379`. Found 2026-11-04 by the sweep, cg 0.1.0:
 
 ```
 $ : > empty.py; cg outline empty.py; echo "exit=$?"
@@ -973,31 +973,31 @@ ast-grep skips an empty file and a file that is not UTF-8 (CPython's Latin-1 tes
 
 ## ~~41. A multi-line Rust `impl` name keeps its newlines and comments, and a multi-line C++ specialisation is placed on a continuation line~~
 
-**Fixed** in `a35200f`. Found 2026-11-04 by the sweep, cg 0.1.0: `impl<T> Trait for S<\n    // comment\n    T,\n> {}` was named with the newlines and the comment, and `ExclusiveScanImpl<T, Sum, std::integer_sequence<...>>` (tinyceres) was placed at 77:31, the closing line, since the position fallback split the name at its last `::`, inside the template arguments. Names with a newline are now put on one line (`S<T>`), and the fallback strips template arguments before taking the last part, so the specialisation is at 74:8.
+**Fixed** in `c70525a`. Found 2026-11-04 by the sweep, cg 0.1.0: `impl<T> Trait for S<\n    // comment\n    T,\n> {}` was named with the newlines and the comment, and `ExclusiveScanImpl<T, Sum, std::integer_sequence<...>>` (tinyceres) was placed at 77:31, the closing line, since the position fallback split the name at its last `::`, inside the template arguments. Names with a newline are now put on one line (`S<T>`), and the fallback strips template arguments before taking the last part, so the specialisation is at 74:8.
 
 **Severity:** low.
 
 ## ~~42. A typedef through a calling-convention macro is named after the macro, and an `extern "C"` typedef is listed as a function~~
 
-**Fixed** in `3393c62`. Found 2026-11-04 by the sweep (Tracy's profiler), cg 0.1.0: `typedef LONG (WINAPI *t_Fn)(int);` was named `WINAPI`, and `extern "C" typedef BOOL (WINAPI *t_X)(void);` was a function named `(WINAPI *t_X)`. The typedef rules skip a `type_identifier` inside an `ERROR` (where tree-sitter puts the unknown macro), and `extern "C"` before `typedef` is blanked before the re-parse, since tree-sitter-c's `linkage_specification` has no typedef body (`.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md`).
+**Fixed** in `589e7fc`. Found 2026-11-04 by the sweep (Tracy's profiler), cg 0.1.0: `typedef LONG (WINAPI *t_Fn)(int);` was named `WINAPI`, and `extern "C" typedef BOOL (WINAPI *t_X)(void);` was a function named `(WINAPI *t_X)`. The typedef rules skip a `type_identifier` inside an `ERROR` (where tree-sitter puts the unknown macro), and `extern "C"` before `typedef` is blanked before the re-parse, since tree-sitter-c's `linkage_specification` has no typedef body (`.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md`).
 
 **Severity:** low.
 
 ## ~~43. C++ variables are not outlined~~
 
-**Fixed** in `78ec511`. Found 2026-11-04 while fixing 42, cg 0.1.0: ast-grep 0.51.1's C++ rules have no variable rule, so `int counter;`, `static T x = ...;`, variable templates and `int S::count = 0;` were never listed. `cg-cpp-global-variable` lists them (the last as `S::count`), and a class defined in a variable's declaration is outlined beside it. libstdc++ `bits/` gains 481 at the top level.
+**Fixed** in `724cd98`. Found 2026-11-04 while fixing 42, cg 0.1.0: ast-grep 0.51.1's C++ rules have no variable rule, so `int counter;`, `static T x = ...;`, variable templates and `int S::count = 0;` were never listed. `cg-cpp-global-variable` lists them (the last as `S::count`), and a class defined in a variable's declaration is outlined beside it. libstdc++ `bits/` gains 481 at the top level.
 
 **Severity:** medium.
 
 ## ~~44. A region or visibility macro breaks whole C++ classes~~
 
-**Fixed** in `645ee88`. Found 2026-11-04 while checking 43 on libstdc++, cg 0.1.0: `_GLIBCXX_BEGIN_NAMESPACE_VERSION` alone on a line made tree-sitter read it and the whole class after it as one declaration (`node_handle.h` listed `_Node_handle_common`'s members at the top level and no class), and `namespace std _GLIBCXX_VISIBILITY(default)` can leave a file one `ERROR`. Region macros (`*_BEGIN*`/`*_END*` words alone on a line, not after a `,`) become `;` and the namespace macro is blanked; since a rewrite can also tip a fragile `#if`/`#else` file into a worse parse, the parse with the most non-variable items is kept. This also exposed that a class whose head spans lines was dropped as a bare reference (`class map` in `stl_map.h`), now fixed by reading the body from the source range. libstdc++ `bits/`, every level: 12,300 to 15,358 names; CPython's headers 9,266 to 9,356, none lost.
+**Fixed** in `301cab2`. Found 2026-11-04 while checking 43 on libstdc++, cg 0.1.0: `_GLIBCXX_BEGIN_NAMESPACE_VERSION` alone on a line made tree-sitter read it and the whole class after it as one declaration (`node_handle.h` listed `_Node_handle_common`'s members at the top level and no class), and `namespace std _GLIBCXX_VISIBILITY(default)` can leave a file one `ERROR`. Region macros (`*_BEGIN*`/`*_END*` words alone on a line, not after a `,`) become `;` and the namespace macro is blanked; since a rewrite can also tip a fragile `#if`/`#else` file into a worse parse, the parse with the most non-variable items is kept. This also exposed that a class whose head spans lines was dropped as a bare reference (`class map` in `stl_map.h`), now fixed by reading the body from the source range. libstdc++ `bits/`, every level: 12,300 to 15,358 names; CPython's headers 9,266 to 9,356, none lost.
 
 **Severity:** high. Every libstdc++ header uses these macros, as do GLib, Qt and most C libraries with `extern "C"` guards.
 
 ## ~~45. In Eigen's MSA `MathFunctions.h`, a function body full of declaration macros is listed as a function named `(Packet4f)`~~
 
-**Fixed** in `2ed5449`. The trigger was the `static` before each `EIGEN_DECLARE_CONST_Packet4f(name, value);` local, not the `EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS` specifier: a minimal repro is two `static FOO_CONST(a, 1);` lines in one function, which made it swallow the next function. `_STATIC_MACRO_DECLARATION` in `src/codegrep/astgrep.py` blanks the storage specifiers before an indented `UPPER_Name(...);` to their width, leaving a call statement; a file-scope `static DEFINE_MUTEX(m);` and a C++ local `static Foo(x);` are untouched. The file now lists its 7 functions. On 1,504 C/C++ files (Eigen, FreeBSD `bin/`, basalt, CPython) only 3 files changed against the commit before, each for the better (AltiVec `PacketMath.h` lists 4 functions instead of 18 leaked locals and macro calls; `TypeCasting.h` gains 8 items); CPython is unchanged.
+**Fixed** in `2c0c7f6`. The trigger was the `static` before each `EIGEN_DECLARE_CONST_Packet4f(name, value);` local, not the `EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS` specifier: a minimal repro is two `static FOO_CONST(a, 1);` lines in one function, which made it swallow the next function. `_STATIC_MACRO_DECLARATION` in `src/codegrep/astgrep.py` blanks the storage specifiers before an indented `UPPER_Name(...);` to their width, leaving a call statement; a file-scope `static DEFINE_MUTEX(m);` and a C++ local `static Foo(x);` are untouched. The file now lists its 7 functions. On 1,504 C/C++ files (Eigen, FreeBSD `bin/`, basalt, CPython) only 3 files changed against the commit before, each for the better (AltiVec `PacketMath.h` lists 4 functions instead of 18 leaked locals and macro calls; `TypeCasting.h` gains 8 items); CPython is unchanged.
 
 
 Seen 2026-11-04 by the sweep, cg 0.1.0, on Eigen's `Eigen/src/Core/arch/MSA/MathFunctions.h` (vendored in basalt-headers):
@@ -1018,7 +1018,7 @@ Why it matters: the functions in that range are missing, and the one listed has 
 
 ## ~~46. `cg outline` and `cg show` cannot read OCaml at all~~
 
-**Fixed** in `aadde6f`. `src/codegrep/ocaml.py` outlines `.ml` and `.mli` with tree-sitter-ocaml through py-tree-sitter (the wheel hides the symbol ast-grep's `customLanguages` would load), as `gdscript.py` reads GDScript: `let` bindings, `val`, `external`, types with constructors and record fields, exceptions, modules and functors with their items, module types, classes with methods and instance variables. `cg outline`, `cg show` and `cg find`'s enclosing symbol work, with or without `--lang ocaml`; `cg ast` still refuses OCaml, and a `.mll`/`.mly` file says ocamllex and Menhir sources cannot be outlined instead of suggesting `--lang`. Over 319 OCaml files (OTT, Forester, CompCert and others): 6,860 items, no parse failures; the 8 files with no items define nothing (`include`, `open`, `let () =`).
+**Fixed** in `d02f3b5`. `src/codegrep/ocaml.py` outlines `.ml` and `.mli` with tree-sitter-ocaml through py-tree-sitter (the wheel hides the symbol ast-grep's `customLanguages` would load), as `gdscript.py` reads GDScript: `let` bindings, `val`, `external`, types with constructors and record fields, exceptions, modules and functors with their items, module types, classes with methods and instance variables. `cg outline`, `cg show` and `cg find`'s enclosing symbol work, with or without `--lang ocaml`; `cg ast` still refuses OCaml, and a `.mll`/`.mly` file says ocamllex and Menhir sources cannot be outlined instead of suggesting `--lang`. Over 319 OCaml files (OTT, Forester, CompCert and others): 6,860 items, no parse failures; the 8 files with no items define nothing (`include`, `open`, `let () =`).
 
 
 Seen 2026-11-11, scoping a backend in the OTT repository (an OCaml project, `src/*.ml`):
@@ -1038,7 +1038,7 @@ Why it matters: the first message sends the user down a dead end, and an OCaml p
 
 ## ~~47. `cg outline` on a CSS file reports "no symbols found" with exit 0~~
 
-**Fixed** in `c2ca8c0`. `src/codegrep/css.py` outlines CSS with tree-sitter-css: each rule under its selectors, each block at-rule under its prelude (`@layer base`, `@media (min-width: 40rem)`, `@theme`), custom properties as variables, keyframe selectors as members, nested to any depth. ast-grep's outline rules could not do it, since they name an item after one captured node. `cg show F@'@layer base'` and `cg show F@--gap` work; `cg ast --lang css` still goes to ast-grep. On the issue's `base.css`, the `@layer base` block lists its rules and its `@media` block. Over 2,740 local stylesheets: 173,302 items, 3 misnamed by tree-sitter-css's missing Media Queries 4 range syntax (`.upstream-issues/tree-sitter-css-media-range-syntax-with-calc-misparsed-2026-11-24.md`).
+**Fixed** in `c5fcbe0`. `src/codegrep/css.py` outlines CSS with tree-sitter-css: each rule under its selectors, each block at-rule under its prelude (`@layer base`, `@media (min-width: 40rem)`, `@theme`), custom properties as variables, keyframe selectors as members, nested to any depth. ast-grep's outline rules could not do it, since they name an item after one captured node. `cg show F@'@layer base'` and `cg show F@--gap` work; `cg ast --lang css` still goes to ast-grep. On the issue's `base.css`, the `@layer base` block lists its rules and its `@media` block. Over 2,740 local stylesheets: 173,302 items, 3 misnamed by tree-sitter-css's missing Media Queries 4 range syntax (`.upstream-issues/tree-sitter-css-media-range-syntax-with-calc-misparsed-2026-11-24.md`).
 
 
 Seen 2026-11-13 in ninja-keys `docs/src/styles/base.css` (112 lines: an `@layer base` block holding about 15 rules and an `@media` block):
@@ -1058,7 +1058,7 @@ Why it matters: a stylesheet is exactly where "which rule sets X, inside which l
 
 ## ~~48. compix (`.cx`) files cannot be outlined, shown, searched structurally or annotated~~
 
-**Fixed** in `e0f501d`. Asked for 2026-11-16 after `cg show stage1/expr.cx@parse_call` failed in the compix repository:
+**Fixed** in `6edb7a3`. Asked for 2026-11-16 after `cg show stage1/expr.cx@parse_call` failed in the compix repository:
 
 ```
 $ cg show stage1/expr.cx@parse_call
@@ -1071,7 +1071,7 @@ compix is a shell-like language that compiles to POSIX sh; ast-grep has no gramm
 
 ## ~~49. `cg show FILE@name` on a C function with a forward prototype returns the prototype, labelled "definition"~~
 
-**Fixed** in `2e3fcf3`. `_definition` in `src/codegrep/show.py`: when the item a name resolves to only declares it (a C-family prototype or forward `struct`/`class` with no `{` and a closing `;`, an `extern` variable without an initialiser, or a Python def decorated `@overload`), a same-named item in the same scope that has a body wins; for a top-level declaration a `Scope::name` definition also counts (a prototype inside a namespace the outline does not list). The same check now runs after a qualified or `*` prefix match. With no body in the file, the header says `declaration of NAME, no body` instead of "definition". Sweeping the issue's neighbours found the same bug for C `extern` variables, C forward `struct`s, C++ free-function prototypes and Python `@overload` stubs, top level and in a class; TypeScript overloads were already right, since the outline drops their signatures. A Rust trait method and its `impl` are different scopes and are unchanged (`@speak` gives the trait's declaration, `@Dog.speak` the body). On the FreeBSD 15.1 and NetBSD `bin/sh` sources, all 290 names that occur twice at the top level of a `.c` file resolve to the item with the body. Fixtures in `tests/fixtures/declarations/`.
+**Fixed** in `b51471c`. `_definition` in `src/codegrep/show.py`: when the item a name resolves to only declares it (a C-family prototype or forward `struct`/`class` with no `{` and a closing `;`, an `extern` variable without an initialiser, or a Python def decorated `@overload`), a same-named item in the same scope that has a body wins; for a top-level declaration a `Scope::name` definition also counts (a prototype inside a namespace the outline does not list). The same check now runs after a qualified or `*` prefix match. With no body in the file, the header says `declaration of NAME, no body` instead of "definition". Sweeping the issue's neighbours found the same bug for C `extern` variables, C forward `struct`s, C++ free-function prototypes and Python `@overload` stubs, top level and in a class; TypeScript overloads were already right, since the outline drops their signatures. A Rust trait method and its `impl` are different scopes and are unchanged (`@speak` gives the trait's declaration, `@Dog.speak` the body). On the FreeBSD 15.1 and NetBSD `bin/sh` sources, all 290 names that occur twice at the top level of a `.c` file resolve to the item with the body. Fixtures in `tests/fixtures/declarations/`.
 
 Seen 2026-11-24 on FreeBSD's `bin/sh/jobs.c` (freebsd-src 3fe8d7695f, sparse clone), which declares its static functions at the top and defines them later:
 
@@ -1094,7 +1094,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-24.
 
 ## ~~50. `cg errors` reports "No diagnostics" and exits 0 for xenon's complexity failures~~
 
-**Fixed** in `c104d2e`. `parse_xenon` in `src/codegrep/diagnostics.py` reads block, module and average infractions in both of xenon 0.9.3's forms (with and without `--paths-in-front`); a block keeps its file and line and its rank becomes the code (`rank-C`). It is auto-detected and selectable with `--tool xenon`.
+**Fixed** in `6cda65f`. `parse_xenon` in `src/codegrep/diagnostics.py` reads block, module and average infractions in both of xenon 0.9.3's forms (with and without `--paths-in-front`); a block keeps its file and line and its rank becomes the code (`rank-C`). It is auto-detected and selectable with `--tool xenon`.
 
 
 Seen 2026-11-24 when this repository's own pre-push gate failed at the xenon step:
@@ -1116,7 +1116,7 @@ Why it matters: the same shape as entry 31: a failing log that `cg errors` reads
 
 ## ~~51. A path that starts with `-` is read as a flag by `cg find`, `cg outline` and `cg ast`~~
 
-**Fixed** in `917051f`. Found 2026-11-24 while reading each subprocess call for the rcp gauntlet run:
+**Fixed** in `2846e61`. Found 2026-11-24 while reading each subprocess call for the rcp gauntlet run:
 
 ```
 $ printf 'def hello():\n    return 1\n' > ./-u.py
@@ -1132,7 +1132,7 @@ The paths were spliced into the rg and ast-grep command lines after the options 
 
 ## ~~52. After a form feed, `cg show` prints every definition one line early~~
 
-**Fixed** in `116cb7c`. Found 2026-11-24 while merging duplicate line-reading code:
+**Fixed** in `2fcce69`. Found 2026-11-24 while merging duplicate line-reading code:
 
 ```
 $ printf 'int a(void) { return 1; }\n/* \f */\nint b(void) {\n  return 2;\n}\n' > f.c

@@ -26,7 +26,7 @@ Separate, smaller gap in the same file: `cpp.yml` has no rule for a method *defi
 
 ## Local patch
 
-`src/codegrep/outline_rules.yml`, passed to every `ast-grep outline` call with `--outline-rules` (commit `cb0baa3`). It adds `cg-c-pointer-function` and `cg-cpp-pointer-function`, matching one or two pointer/reference wrappers. Drop it once the default rules match through the wrappers; a duplicate match would then list each pointer-returning function twice.
+`src/codegrep/outline_rules.yml`, passed to every `ast-grep outline` call with `--outline-rules` (commit `fb6af39`). It adds `cg-c-pointer-function` and `cg-cpp-pointer-function`, matching one or two pointer/reference wrappers. Drop it once the default rules match through the wrappers; a duplicate match would then list each pointer-returning function twice.
 
 ## Suggested fix upstream
 
