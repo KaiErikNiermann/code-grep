@@ -1,0 +1,5 @@
+ INFO Checking project configured at `/proj/pyproject.toml`
+ERROR sub dir/bad.py:10:9-10: Class member `B.f` overrides a member in a parent class but is missing an `@override` decorator [missing-override-decorator]
+ERROR sub dir/bad.py:11:16-19: Returned type `Literal['x']` is not assignable to declared return type `int` [bad-return]
+ WARN sub dir/bad.py:15:16-30: Could not find name `undefined_name` [unknown-name]
+ INFO 2 errors (1 warning)

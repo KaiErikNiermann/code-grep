@@ -89,6 +89,7 @@ SAMPLES: dict[str, tuple[str, tuple[str, int | None]]] = {
     "pytest": ("FAILED tests/test_x.py::test_y - AssertionError: assert 1 == 2\n", ("tests/test_x.py", None)),
     "eslint": ("src/a.ts\n  12:5  error  Unexpected any  no-explicit-any\n", ("src/a.ts", 12)),
     "xenon": ('ERROR:xenon:block "src/x.py:7 f" has a rank of C\n', ("src/x.py", 7)),
+    "pyrefly": ("ERROR Could not find name `x` [unknown-name]\n  --> src/a.py:15:16\n", ("src/a.py", 15)),
 }  # fmt: skip
 
 

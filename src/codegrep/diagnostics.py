@@ -266,6 +266,54 @@ def parse_pyright(text: str) -> tuple[Diagnostic, ...]:
     return tuple(out)
 
 
+# --- pyrefly -----------------------------------------------------------------
+# `min-text`: `ERROR path:10:9-10: message [kind]`, one line each. `full-text` (the
+# default): `ERROR message [kind]`, the location on a later `  --> path:10:9` line,
+# as rustc does, then a source excerpt. Severities are ERROR, WARN and INFO, and
+# INFO also marks the tool's own progress and summary lines, which carry no kind.
+_PYREFLY_HEAD: Final = re.compile(
+    r"^\s*(?P<sev>ERROR|WARN|INFO) (?P<rest>.*?) \[(?P<code>[a-z-]+)\]$"
+)
+_PYREFLY_MIN: Final = re.compile(rf"^{_FILE}:(?P<line>\d+):(?P<col>\d+)(?:-\d+)?: (?P<msg>.*)$")
+# How far below its head a full-text error's `-->` line may be (a wrapped message).
+_PYREFLY_LOC_LOOKAHEAD: Final = 4
+
+
+def parse_pyrefly(text: str) -> tuple[Diagnostic, ...]:
+    lines = text.splitlines()
+    out: list[Diagnostic] = []
+    for i, line in enumerate(lines):
+        if (head := _PYREFLY_HEAD.match(line)) is None:
+            continue
+        loc: tuple[str | None, int | None, int | None] = (None, None, None)
+        msg = head.group("rest")
+        if m := _PYREFLY_MIN.match(msg):
+            loc, msg = (m.group("file"), int(m.group("line")), int(m.group("col"))), m.group("msg")
+        else:
+            loc = _pyrefly_location(lines[i + 1 : i + 1 + _PYREFLY_LOC_LOOKAHEAD])
+        out.append(
+            Diagnostic(
+                tool="pyrefly",
+                severity=_sev(head.group("sev")),
+                file=loc[0],
+                line=loc[1],
+                column=loc[2],
+                code=head.group("code"),
+                message=msg,
+            )
+        )
+    return tuple(out)
+
+
+def _pyrefly_location(following: list[str]) -> tuple[str | None, int | None, int | None]:
+    for line in following:
+        if _PYREFLY_HEAD.match(line):
+            break
+        if m := _RUSTC_LOC.match(line):
+            return m.group("file"), int(m.group("line")), int(m.group("col"))
+    return None, None, None
+
+
 # --- ruff --------------------------------------------------------------------
 # Two output formats. `concise` is one line, `file:line:col: F401 msg`. `full`,
 # ruff's default, puts `F401 msg` on one line and the location on the *next*
@@ -507,6 +555,7 @@ PARSERS: Final[dict[str, Parser]] = {
     "cargo": parse_rustc,
     "tsc": parse_tsc,
     "pyright": parse_pyright,
+    "pyrefly": parse_pyrefly,
     "ruff": parse_ruff,
     "cc": parse_gcc,
     "ocaml": parse_ocaml,

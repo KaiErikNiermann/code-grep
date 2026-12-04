@@ -7,11 +7,14 @@ at, including the cases those filters get wrong.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from codegrep.diagnostics import (
     parse_all,
     parse_eslint,
     parse_gcc,
     parse_ocaml,
+    parse_pyrefly,
     parse_pyright,
     parse_pytest,
     parse_ruff,
@@ -74,6 +77,36 @@ class TestPyright:
         assert d.code == "reportAttributeAccessIssue"
         assert d.message.endswith('"foo"')
         assert "(report" not in d.message
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "diagnostics"
+PYREFLY_EXPECTED = (
+    ("error", "sub dir/bad.py", 10, 9, "missing-override-decorator"),
+    ("error", "sub dir/bad.py", 11, 16, "bad-return"),
+    ("warning", "sub dir/bad.py", 15, 16, "unknown-name"),
+)
+
+
+class TestPyrefly:
+    # Both captured from pyrefly 1.5.0 on one file, in a directory with a space.
+    def test_full_text_takes_the_location_from_the_arrow_line(self) -> None:
+        diags = parse_pyrefly((FIXTURES / "pyrefly-full.txt").read_text())
+        assert [(d.severity.value, d.file, d.line, d.column, d.code) for d in diags] == list(
+            PYREFLY_EXPECTED
+        )
+        assert diags[2].message == "Could not find name `undefined_name`"
+
+    def test_min_text_gives_the_same_diagnostics(self) -> None:
+        full = parse_pyrefly((FIXTURES / "pyrefly-full.txt").read_text())
+        assert parse_pyrefly((FIXTURES / "pyrefly-min.txt").read_text()) == full
+
+    def test_progress_and_summary_lines_are_not_diagnostics(self) -> None:
+        assert parse_pyrefly(" INFO Checking project configured at `/p/pyproject.toml`\n") == ()
+        assert parse_pyrefly(" INFO 2 errors (1 warning)\n") == ()
+
+    def test_is_auto_detected_once(self) -> None:
+        diags = parse_all((FIXTURES / "pyrefly-full.txt").read_text())
+        assert [d.tool for d in diags] == ["pyrefly"] * 3
 
 
 # `ruff check` in its default `full` format (ruff 0.16): the code and message
