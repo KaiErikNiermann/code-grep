@@ -82,3 +82,7 @@ just docs                             # the Sphinx site in docs/, built with -W
 ```
 
 `just` with no arguments lists every recipe. The gate also needs `jscpd` (an npm package) on PATH for the duplication check.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Vendored third-party code keeps its own license: the compix grammar in `src/codegrep/plugins/compix/grammar/` is generated from tree-sitter-compix (MIT), and the docs' command palette bundle `docs/_static/vendor/ninja-keys.bundled.js` is ninja-keys (MIT) with lit (BSD-3-Clause, license headers kept in the file).
