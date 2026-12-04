@@ -43,6 +43,8 @@ furo = "^2025.12.19"
 myst-parser = "^5.2.0"
 sphinx-copybutton = "^0.5.2"
 sphinx-design = "^0.8.0"
+docutils = "^0.23.1"
+types-docutils = "^0.23.0.20261122"
 
 [tool.ruff]
 src = ["src", "tests", "scripts"]
@@ -65,15 +67,19 @@ external = ["A001"]
 [tool.ruff.lint.isort]
 known-first-party = ["codegrep"]
 
+[tool.deptry]
+# docs/ is the Sphinx build, not the installed package; its imports come from the docs group.
+extend_exclude = ["docs"]
+
 [tool.pyright]
-include = ["src/codegrep", "tests", "scripts"]
+include = ["src/codegrep", "tests", "scripts", "docs/conf.py", "docs/_ext"]
 exclude = ["**/__pycache__", "tests/fixtures"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 
 [tool.pyrefly]
 # The fast first gate; pyright stays the checker of record.
-project-includes = ["src/codegrep", "tests", "scripts"]  # mirrors [tool.pyright] include
+project-includes = ["src/codegrep", "tests", "scripts", "docs/conf.py", "docs/_ext"]  # mirrors [tool.pyright] include
 project-excludes = ["tests/fixtures/**"]
 # src first: with the root first, src/ files also resolve as `src.codegrep`, and
 # every type then exists twice.

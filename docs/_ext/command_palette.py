@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from docutils import nodes
 from sphinx import addnodes
@@ -59,9 +59,7 @@ HOME_CAPTION = "Home"
 FALLBACK_CAPTION = "Pages"
 
 # (html_context key, label) for the project links appended to the palette.
-PROJECT_LINKS: tuple[tuple[str, str], ...] = (
-    ("repo_url", "GitHub repository"),
-)
+PROJECT_LINKS: tuple[tuple[str, str], ...] = (("repo_url", "GitHub repository"),)
 
 
 def _captions(env: BuildEnvironment) -> dict[str, str]:
@@ -72,7 +70,9 @@ def _captions(env: BuildEnvironment) -> dict[str, str]:
             caption = toctree.get("caption")
             if not caption:
                 continue
-            for _title, docname in toctree.get("entries", ()):
+            # docutils types a node attribute as Never; Sphinx stores (title, docname) pairs.
+            entries = cast("list[tuple[str | None, str | None]]", toctree.get("entries", []))
+            for _title, docname in entries:
                 if docname:
                     captions[docname] = caption
     return captions

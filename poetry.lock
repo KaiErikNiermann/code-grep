@@ -2755,6 +2755,18 @@ rich = ">=13.8.0"
 shellingham = ">=1.3.0"
 
 [[package]]
+name = "types-docutils"
+version = "0.23.0.20261122"
+description = "Typing stubs for docutils"
+optional = false
+python-versions = ">=3.10"
+groups = ["docs"]
+files = [
+    {file = "types_docutils-0.23.0.20261122-py3-none-any.whl", hash = "sha256:52ead4802c074165c6b45e5d7821dd26acf03f5693d6204106e7fa6e7135fff2"},
+    {file = "types_docutils-0.23.0.20261122.tar.gz", hash = "sha256:70d756960fe059596fabc144b696ef9da89a7ac4468399bb84eab5bc81fb026a"},
+]
+
+[[package]]
 name = "typing-extensions"
 version = "4.16.0"
 description = "Backported and Experimental Type Hints for Python 3.9+"
@@ -2945,4 +2957,4 @@ requests = ">=2.0,<3.0"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.13,<4.0"
-content-hash = "6abcedb40a299194f38f36e30915d188947cf1c63e9662933f07876e5c1cbc23"
+content-hash = "409c072c56e6907c58f09f86eab7384c59214794a4a36aabb578c9c83b6676d9"

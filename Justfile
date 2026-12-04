@@ -27,17 +27,17 @@ install-skill skills_dir=env("CLAUDE_SKILLS_DIR", home_directory() / ".claude/sk
 
 # --- Checks ---
 
-# Ruff lint over src, tests and scripts
+# Ruff lint over src, tests, scripts and the docs' Python
 lint:
-    poetry run ruff check src tests scripts
+    poetry run ruff check src tests scripts docs
 
 # Format with ruff (rewrites files)
 fmt:
-    poetry run ruff format src tests scripts
+    poetry run ruff format src tests scripts docs
 
 # Fail when anything is not ruff-formatted
 fmt-check:
-    poetry run ruff format --check src tests scripts
+    poetry run ruff format --check src tests scripts docs
 
 # Pyrefly (the fast pass) then Pyright strict (the checker of record)
 types:
