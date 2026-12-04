@@ -35,6 +35,13 @@ xenon = "^0.9.3"
 pyrefly = "1.5.0"
 semgrep = "^1.186.0"
 
+[tool.poetry.group.docs.dependencies]
+sphinx = "^9.2.0"
+furo = "^2025.12.19"
+myst-parser = "^5.2.0"
+sphinx-copybutton = "^0.5.2"
+sphinx-design = "^0.8.0"
+
 [tool.ruff]
 src = ["src", "tests", "scripts"]
 # Sample sources for the tests, deliberately broken or foreign-style.
