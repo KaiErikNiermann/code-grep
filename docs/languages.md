@@ -20,6 +20,9 @@ Where ast-grep has no grammar, or no outline rules, `cg` uses the tree-sitter gr
 
 YAML, JSON and HTML are accepted by `--lang`, but `cg outline` on one says so and exits 2.
 
-## Other languages
+## Plugin languages
 
-compix (`.cx`) and redscript (`.script`, `.reds`) are handled by modules inside `cg` today. They are being moved behind a plugin interface so that a language can be added without changing `cg` itself. This page will describe it once it is released.
+These come from language plugins, which can be turned off (see [Plugins](plugins.md)):
+
+- compix (`.cx`), through a tree-sitter grammar that `cg` vendors and compiles with a C compiler into its cache (`$XDG_CACHE_HOME/codegrep/`, default `~/.cache/codegrep/`) on first use. It needs ast-grep 0.51 or later. Without a C compiler, `.cx` files report why they cannot be read and every other language still works.
+- redscript (`.script`, `.reds`), read as Swift after a line-for-line rewrite that tree-sitter-swift parses without losing definitions.

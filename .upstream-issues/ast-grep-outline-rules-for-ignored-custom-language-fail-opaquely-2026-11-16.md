@@ -31,7 +31,7 @@ Also: `symbolType: import` and `role: import` are rejected (`expected one of fil
 
 ## Local patch
 
-`codegrep.compix` passes `--custom-languages allow` and the compix outline rules only when the grammar library built from cg's own vendored sources is available, and otherwise leaves both out, so the other languages' outlines keep working.
+`codegrep.plugins.ast_grep_config` passes `--custom-languages allow` and the compix outline rules only when the grammar library built from cg's own vendored sources is available, and otherwise leaves both out, so the other languages' outlines keep working.
 
 ## Suggested fix upstream
 

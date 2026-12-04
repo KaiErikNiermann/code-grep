@@ -9,6 +9,7 @@
 
 getting-started
 languages
+plugins
 lsp
 profile
 ```
