@@ -35,7 +35,7 @@ pyright = "^1.1.411"
 radon = "^6.0.1"
 xenon = "^0.9.3"
 pyrefly = "1.5.0"
-semgrep = "^1.186.0"
+semgrep = "^1.188.0"
 
 [tool.poetry.group.docs.dependencies]
 sphinx = "^9.2.0"
