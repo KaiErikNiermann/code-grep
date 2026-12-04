@@ -194,8 +194,8 @@ def render_excerpt(
 
 
 def _lexer_for(file: str) -> str:
-    """The file's language, which Pygments names the same way for every language but compix
-    and svelte; rich shows a name Pygments does not know as plain text. A hand-written table
+    """The file's language, which Pygments names the same way for every language but some
+    plugin languages and svelte; rich shows a name Pygments does not know as plain text. A hand-written table
     here had covered 16 of the 34 extensions, so `.hpp`, Kotlin or Lua came out unhighlighted."""
     return astgrep.language_for(Path(file)) or "text"
 

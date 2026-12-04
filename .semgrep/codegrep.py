@@ -51,3 +51,12 @@ EXT_LANG = {".py": "python", ".rs": "rust"}
 EXTS = frozenset({".py", ".rs"})
 # ok: cg-language-table-use-ext-lang
 ABBREV = {"function": "fn", "exception": "exn"}
+
+# ruleid: cg-core-imports-no-plugin
+from codegrep.plugins import compix
+# ruleid: cg-core-imports-no-plugin
+from codegrep.plugins.redscript import as_swift
+# ruleid: cg-core-imports-no-plugin
+import codegrep.plugins.compix
+# ok: cg-core-imports-no-plugin
+from codegrep import plugins

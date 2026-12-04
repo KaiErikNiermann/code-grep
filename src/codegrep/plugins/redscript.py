@@ -13,10 +13,13 @@ reports still points into the real file, where names are then located.
 """
 
 import re
-from collections.abc import Iterator
-from typing import Final
+from collections.abc import Iterator, Mapping
+from types import MappingProxyType
+from typing import ClassVar, Final, override
 
-# Extensions read as redscript. Keep in step with sgconfig.yml's swift globs.
+from codegrep.plugins import LanguagePlugin, SourceRewrite
+
+# Extensions read as redscript.
 EXTENSIONS: Final = frozenset({".script", ".reds"})
 
 # Modifiers Swift also has; every other word before a declaration keyword
@@ -140,3 +143,26 @@ def as_swift(source: str) -> str:
     source = _WEAK_TYPE.sub("Weak", source)
     source = _ENUM_BODY.sub(lambda m: m[1] + _ENUM_MEMBER.sub(r"\1case \2", m[2]) + "}", source)
     return _without_bodies(source)
+
+
+class _Redscript(LanguagePlugin):
+    name: ClassVar[str] = "redscript"
+    # ast-grep reports these as Swift, the grammar that reads them.
+    extensions: ClassVar[Mapping[str, str]] = MappingProxyType(dict.fromkeys(EXTENSIONS, "swift"))
+    language_globs: ClassVar[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+        {"swift": tuple(f"*{ext}" for ext in sorted(EXTENSIONS))}
+    )
+
+    @override
+    def rewrite(self, path: str, ast_grep_language: str, source: str) -> SourceRewrite | None:
+        del path
+        if ast_grep_language != "Swift":
+            return None
+        # redscript has no `public` on a type and no modules: every top-level
+        # name is global, but Swift's `exports` keeps only what is marked public.
+        return SourceRewrite(
+            "swift", as_swift(source), all_top_level=True, signatures_from_source=True
+        )
+
+
+PLUGIN: Final = _Redscript()

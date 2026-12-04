@@ -11,15 +11,16 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep, cachefile, cdecl, compix, lines, redscript, ripgrep, search
+from codegrep import astgrep, cachefile, cdecl, lines, plugins, ripgrep, search
 from codegrep.cli import run
 from codegrep.diagnostics import PARSERS, parse_all
 from codegrep.models import Hit, Outline, Span
+from codegrep.plugins import compix, redscript
 from codegrep.search import SearchOptions
 from codegrep.show import parse_target
 
@@ -790,8 +791,8 @@ class TestIssue23Hlsl:
         assert "15:15" in out
 
     def test_find_lang_cpp_includes_shaders(self) -> None:
-        assert "*.hlsl" in search._LANG_GLOBS["cpp"]  # pyright: ignore[reportPrivateUsage]
-        assert "*.hlsli" in search._LANG_GLOBS["cpp"]  # pyright: ignore[reportPrivateUsage]
+        assert "*.hlsl" in astgrep.extension_globs()["cpp"]
+        assert "*.hlsli" in astgrep.extension_globs()["cpp"]
 
 
 # --- 24. a bare C++ member name resolves to its out-of-line body -----------------
@@ -923,8 +924,8 @@ class TestIssue25Redscript:
         assert redscript.as_swift(source).count("\n") == source.count("\n")
 
     def test_find_lang_swift_includes_redscript(self) -> None:
-        assert "*.script" in search._LANG_GLOBS["swift"]  # pyright: ignore[reportPrivateUsage]
-        assert "*.reds" in search._LANG_GLOBS["swift"]  # pyright: ignore[reportPrivateUsage]
+        assert "*.script" in astgrep.extension_globs()["swift"]
+        assert "*.reds" in astgrep.extension_globs()["swift"]
 
 
 # --- 26. `cg find` accepts grep's `-n` and `-r` --------------------------------------
@@ -1104,7 +1105,7 @@ class TestIssue28GdScript:
         assert "fn add" in out
 
     def test_find_lang_gdscript_globs_gd_files(self) -> None:
-        assert search._LANG_GLOBS["gdscript"] == ("*.gd",)  # pyright: ignore[reportPrivateUsage]
+        assert astgrep.extension_globs()["gdscript"] == ("*.gd",)
 
     def test_ast_refuses_with_a_reason(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1918,7 +1919,7 @@ class TestIssue48Compix:
         assert "2 match(es)" in out
 
     def test_find_lang_compix_globs_cx_files(self) -> None:
-        assert search._LANG_GLOBS["compix"] == ("*.cx",)  # pyright: ignore[reportPrivateUsage]
+        assert astgrep.extension_globs()["compix"] == ("*.cx",)
 
     def test_ast_matches_calls_by_shape(
         self,
@@ -1942,21 +1943,23 @@ class TestIssue48Compix:
         assert _outline(f, lang="compix").language == "compix"
 
     def test_without_the_grammar_other_languages_still_work_and_compix_says_why(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_ast_grep: bool
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        has_ast_grep: bool,
+        reload_plugins: Callable[[], None],
     ) -> None:
         _need(has_ast_grep, "ast-grep")
         monkeypatch.setattr(compix, "unavailable_reason", lambda: "no C compiler")
-        astgrep._outline_args.cache_clear()  # pyright: ignore[reportPrivateUsage]
-        try:
-            assert compix.config().flags == ()
-            assert compix.outline_rules() == ()
-            py = tmp_path / "a.py"
-            py.write_text("def f():\n    pass\n")
-            assert _names(_outline(py)) == ["f"]
-            with pytest.raises(astgrep.UnsupportedLanguageError, match="no C compiler"):
-                _outline(CX_SAMPLE)
-        finally:
-            astgrep._outline_args.cache_clear()  # pyright: ignore[reportPrivateUsage]
+        # The fixture's teardown clears the caches again before the patch is undone.
+        reload_plugins()
+        assert plugins.ast_grep_config().flags == ()
+        assert plugins.outline_rules() == ()
+        py = tmp_path / "a.py"
+        py.write_text("def f():\n    pass\n")
+        assert _names(_outline(py)) == ["f"]
+        with pytest.raises(astgrep.UnsupportedLanguageError, match="no C compiler"):
+            _outline(CX_SAMPLE)
 
 
 # --- 49. `@name` returns a forward declaration although the body is in the file ------

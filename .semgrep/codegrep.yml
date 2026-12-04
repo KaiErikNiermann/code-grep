@@ -80,8 +80,9 @@ rules:
     severity: ERROR
     message: >-
       A second table of which extension is which language drifts from
-      `astgrep._EXT_LANG` (one copy had already lost six languages). Derive it:
-      `astgrep.extension_globs()` / `astgrep.language_for` (2 copies merged).
+      `astgrep._CORE_EXT_LANG` and the plugins' `extensions` (one copy had
+      already lost six languages). Derive it: `astgrep.extension_globs()` /
+      `astgrep.language_for` (2 copies merged).
     paths:
       exclude: [src/codegrep/astgrep.py]
     pattern-either:
@@ -100,3 +101,23 @@ rules:
               regex: ^[a-z]+$
     metadata:
       rcp-origin: code-grep 2026-11-24 expand, `cg find --lang css` searched every file
+  # Added 2026-12-04 with the plugin interface: compix and redscript had been
+  # named in astgrep.py in seven places (import, extension table, availability
+  # check, ast-grep config, outline rules, rewrite, signature fix-up), so turning
+  # one off or adding a third meant editing the core.
+  - id: cg-core-imports-no-plugin
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A core module names a language plugin directly. Go through the registry,
+      `from codegrep import plugins` and its functions (`plugins.extensions()`,
+      `plugins.rewrite(...)`, `plugins.ast_grep_config(...)`), so the plugin can be
+      disabled or replaced (7 direct uses removed from astgrep.py).
+    paths:
+      exclude: [src/codegrep/plugins, tests, scripts]
+    pattern-either:
+      - pattern: import codegrep.plugins.$M
+      - pattern: from codegrep.plugins.$M import $X
+      - pattern: from codegrep.plugins import $X
+    metadata:
+      rcp-origin: code-grep 2026-12-04, TASK-11 plugin interface

@@ -1,0 +1,203 @@
+"""Language plugins: languages cg reads beyond what ast-grep ships with.
+
+A plugin owns some file extensions and tells the core how to read them, in one
+or more of these ways:
+
+- `custom_language`: a tree-sitter grammar ast-grep loads through an
+  `sgconfig.yml` `customLanguages` entry (compix);
+- `language_globs`: extensions ast-grep should read as one of its own languages
+  (redscript files as Swift);
+- `rewrite`: source text rewritten, line for line, into something that grammar
+  parses better before it is outlined (redscript into Swift);
+- `outline_rules`: extra `--outline-rules` files.
+
+The core (`astgrep`, `search`, `render`) asks this module, never a plugin by
+name. Built-in plugins are listed in `_BUILTIN`; other packages add theirs
+through the `codegrep.plugins` entry-point group, each entry point naming a
+`LanguagePlugin` instance. Any plugin can be turned off by name (see
+`codegrep.config`), and its extensions then mean nothing to cg, as for any
+unknown extension.
+"""
+
+from __future__ import annotations
+
+import functools
+import importlib
+import json
+import logging
+from collections.abc import Callable, Iterator, Mapping
+from importlib.metadata import entry_points
+from pathlib import Path
+from types import MappingProxyType
+from typing import ClassVar, Final, NamedTuple
+
+from codegrep import config
+from codegrep.cachefile import cached_text
+from codegrep.jsonio import JsonObject, JsonValue
+
+log = logging.getLogger(__name__)
+
+ENTRY_POINT_GROUP: Final = "codegrep.plugins"
+
+# Modules holding a module-level `PLUGIN`, imported in this order.
+_BUILTIN: Final = ("codegrep.plugins.compix", "codegrep.plugins.redscript")
+
+
+class CustomLanguage(NamedTuple):
+    """A tree-sitter grammar for ast-grep's `customLanguages` config."""
+
+    name: str
+    library: Path
+    extensions: tuple[str, ...]
+    # The metavariable prefix, when `$` is not valid in the language.
+    expando_char: str | None = None
+
+
+class SourceRewrite(NamedTuple):
+    """How to re-read a file a plugin rewrites."""
+
+    # The `--lang` the rewritten text is parsed as.
+    lang: str
+    text: str
+    # List every top-level name, as `--items structure` does, not only exports.
+    all_top_level: bool = False
+    # Read each symbol's signature from the real file, not the rewritten text.
+    signatures_from_source: bool = False
+
+
+class LanguagePlugin:
+    """One language, or a family read the same way. Override what applies."""
+
+    #: The name it is enabled and disabled by.
+    name: ClassVar[str] = ""
+    #: File extension (lower case, with the dot) to the language cg reports.
+    extensions: ClassVar[Mapping[str, str]] = MappingProxyType({})
+    #: ast-grep language to the extra globs it should read as that language.
+    language_globs: ClassVar[Mapping[str, tuple[str, ...]]] = MappingProxyType({})
+
+    def unavailable_reason(self) -> str | None:
+        """Why the plugin cannot read its files on this machine, or None."""
+        return None
+
+    def custom_language(self) -> CustomLanguage | None:
+        """The grammar to load into ast-grep; only asked when available."""
+        return None
+
+    def outline_rules(self) -> tuple[Path, ...]:
+        """Extra outline rule files; only asked when available."""
+        return ()
+
+    def rewrite(self, path: str, ast_grep_language: str, source: str) -> SourceRewrite | None:
+        """The text to outline `path` from, when ast-grep's own parse misleads."""
+        del path, ast_grep_language, source
+        return None
+
+
+# Reads a file's text, or gives None when it cannot be read.
+type SourceReader = Callable[[str], str | None]
+
+
+class AstGrepConfig(NamedTuple):
+    """The `--config` file and any extra flags for every ast-grep call."""
+
+    path: Path
+    flags: tuple[str, ...]
+
+
+def _load(module: str) -> LanguagePlugin:
+    plugin = importlib.import_module(module).PLUGIN
+    if not isinstance(plugin, LanguagePlugin):
+        raise TypeError(f"{module}.PLUGIN is not a LanguagePlugin")
+    return plugin
+
+
+def _external() -> Iterator[LanguagePlugin]:
+    for ep in entry_points(group=ENTRY_POINT_GROUP):
+        plugin = ep.load()
+        if not isinstance(plugin, LanguagePlugin):
+            raise TypeError(f"entry point {ep.name} ({ep.value}) is not a LanguagePlugin")
+        yield plugin
+
+
+@functools.cache
+def enabled() -> tuple[LanguagePlugin, ...]:
+    """Every plugin not disabled, built-ins first; a name seen twice is an error."""
+    disabled = config.load().disabled_plugins
+    found: dict[str, LanguagePlugin] = {}
+    for plugin in (*map(_load, _BUILTIN), *_external()):
+        if plugin.name in found:
+            raise ValueError(f"two language plugins are named {plugin.name!r}")
+        found[plugin.name] = plugin
+    if unknown := disabled - found.keys():
+        log.warning("disabled plugins that do not exist: %s", ", ".join(sorted(unknown)))
+    return tuple(p for name, p in found.items() if name not in disabled)
+
+
+def _available() -> Iterator[LanguagePlugin]:
+    return (p for p in enabled() if p.unavailable_reason() is None)
+
+
+def extensions() -> dict[str, str]:
+    """File extension to language, for every enabled plugin."""
+    return {ext: lang for p in enabled() for ext, lang in p.extensions.items()}
+
+
+def owner(lang: str) -> LanguagePlugin | None:
+    """The enabled plugin that reports `lang`, if one does."""
+    return next((p for p in enabled() if lang in p.extensions.values()), None)
+
+
+def unavailable_reason(lang: str | None) -> str | None:
+    """Why `lang` cannot be read, when a plugin owns it and cannot read it here."""
+    plugin = owner(lang) if lang is not None else None
+    return plugin.unavailable_reason() if plugin is not None else None
+
+
+def outline_rules() -> tuple[Path, ...]:
+    # A rule naming a language ast-grep has not loaded makes it reject the file,
+    # so only available plugins' rules are passed.
+    return tuple(rule for p in _available() for rule in p.outline_rules())
+
+
+def rewrite(path: str, ast_grep_language: str, source_of: SourceReader) -> SourceRewrite | None:
+    """The first enabled plugin's rewrite of `path`, reading the source only if one may apply."""
+    for plugin in enabled():
+        if Path(path).suffix.lower() not in plugin.extensions:
+            continue
+        source = source_of(path)
+        if source is not None and (found := plugin.rewrite(path, ast_grep_language, source)):
+            return found
+    return None
+
+
+@functools.cache
+def ast_grep_config(core_globs: tuple[tuple[str, tuple[str, ...]], ...] = ()) -> AstGrepConfig:
+    """The config passed to every ast-grep call: the core's `(language, globs)`, then the
+    plugins'. ast-grep infers a language only from the extensions it was built with, even
+    for a file named with --lang, and extends that set only through languageGlobs."""
+    globs: dict[str, list[JsonValue]] = {lang: list[JsonValue](g) for lang, g in core_globs}
+    for plugin in enabled():
+        for lang, extra in plugin.language_globs.items():
+            globs.setdefault(lang, []).extend(extra)
+    custom: JsonObject = {
+        c.name: _custom_entry(c)
+        for c in (p.custom_language() for p in _available())
+        if c is not None
+    }
+    document: JsonObject = {"ruleDirs": [], "languageGlobs": dict[str, JsonValue](globs)}
+    if custom:
+        document["customLanguages"] = custom
+    # JSON is YAML, so this needs no YAML writer.
+    path = cached_text("sgconfig", ".yml", json.dumps(document, indent=2) + "\n")
+    # ast-grep refuses native libraries unless asked.
+    return AstGrepConfig(path, ("--custom-languages", "allow") if custom else ())
+
+
+def _custom_entry(language: CustomLanguage) -> JsonObject:
+    entry: JsonObject = {
+        "libraryPath": str(language.library),
+        "extensions": list[JsonValue](language.extensions),
+    }
+    if language.expando_char:
+        entry["expandoChar"] = language.expando_char
+    return entry

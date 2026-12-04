@@ -25,13 +25,6 @@ from codegrep.tool_exit import check_exit
 
 TIMEOUT_S: Final = 120
 
-# Extension globs per language, used for `--glob` filtering. Derived from the
-# table ast-grep is driven with, so `cg find --lang python` and `cg ast --lang
-# python` scope to the same file set. A second hand-written copy here had drifted:
-# it lacked bash, css, haskell, html, json and yaml, and a language with no globs
-# filtered nothing, so `cg find --lang css` searched every file.
-_LANG_GLOBS: Final = astgrep.extension_globs()
-
 
 # `find` is advertised as the replacement for `grep -rn`, so a caller arrives
 # carrying grep habits -- and grep's default is BRE, where `\|` is alternation.
@@ -101,8 +94,14 @@ def _lang_globs(lang: str | None) -> tuple[str, ...]:
     """The globs that scope a search to `lang`; an unknown name is an error, not "every file"."""
     if lang is None:
         return ()
-    if (globs := _LANG_GLOBS.get(lang)) is None:
-        raise ValueError(f"unknown --lang {lang!r}; known: {', '.join(sorted(_LANG_GLOBS))}")
+    # Derived from the table ast-grep is driven with, so `cg find --lang python`
+    # and `cg ast --lang python` scope to the same file set. A second hand-written
+    # copy here had drifted: it lacked bash, css, haskell, html, json and yaml, and
+    # a language with no globs filtered nothing, so `cg find --lang css` searched
+    # every file. Read on first use: plugins and their settings load with it.
+    known = astgrep.extension_globs()
+    if (globs := known.get(lang)) is None:
+        raise ValueError(f"unknown --lang {lang!r}; known: {', '.join(sorted(known))}")
     return globs
 
 

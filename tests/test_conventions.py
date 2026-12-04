@@ -18,8 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep, compix
+from codegrep import astgrep
 from codegrep.diagnostics import PARSERS, parse_all
+from codegrep.plugins import compix
 
 # --- languages -----------------------------------------------------------------
 

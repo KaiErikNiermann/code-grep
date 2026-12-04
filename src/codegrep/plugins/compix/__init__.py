@@ -2,15 +2,13 @@
 
 ast-grep ships no compix grammar, so cg carries the generated parser of
 tree-sitter-compix (`grammars/compix/`), compiles it into a shared library the
-first time it is needed and tells ast-grep to load that library through an
-`sgconfig.yml` `customLanguages` entry. After that `outline`, `run` and `scan`
-treat `.cx` like any other language, with the outline rules in
-`outline_rules_compix.yml`.
+first time it is needed and has ast-grep load that library as a custom
+language (see `codegrep.plugins.ast_grep_config`). After that `outline`, `run`
+and `scan` treat `.cx` like any other language, with the outline rules in
+`outline_rules.yml`.
 
-ast-grep refuses native libraries unless asked (`--custom-languages allow`), so
-that flag is passed only when the library built from this package's own sources
-is available. Without a C compiler everything else keeps working and compix
-reports why it cannot be read.
+Without a C compiler everything else keeps working and compix reports why it
+cannot be read.
 """
 
 from __future__ import annotations
@@ -19,17 +17,19 @@ import functools
 import hashlib
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Final, NamedTuple
+from types import MappingProxyType
+from typing import ClassVar, Final, override
 
-from codegrep.cachefile import cached_file, cached_text
+from codegrep.cachefile import cached_file
+from codegrep.plugins import CustomLanguage, LanguagePlugin
 
 LANG: Final = "compix"
 EXTENSIONS: Final = frozenset({".cx"})
 
-_GRAMMAR: Final = Path(__file__).with_name("grammars") / "compix"
-_BASE_CONFIG: Final = Path(__file__).with_name("sgconfig.yml")
-OUTLINE_RULES: Final = Path(__file__).with_name("outline_rules_compix.yml")
+_GRAMMAR: Final = Path(__file__).with_name("grammar")
+OUTLINE_RULES: Final = Path(__file__).with_name("outline_rules.yml")
 _SOURCES: Final = ("parser.c", "scanner.c")
 _COMPILERS: Final = ("cc", "gcc", "clang")
 _BUILD_TIMEOUT_S: Final = 300
@@ -37,20 +37,6 @@ _BUILD_TIMEOUT_S: Final = 300
 
 class CompixUnavailableError(RuntimeError):
     """The compix grammar could not be built, so `.cx` files cannot be parsed."""
-
-
-class AstGrepConfig(NamedTuple):
-    """The `--config` file and any extra flags for every ast-grep call."""
-
-    path: Path
-    flags: tuple[str, ...]
-
-
-def is_compix(path: str, lang: str | None = None) -> bool:
-    """Whether `path` is compix: named `--lang compix`, or a `.cx` file with no `--lang`."""
-    if lang is not None:
-        return lang == LANG
-    return Path(path).suffix.lower() in EXTENSIONS
 
 
 def _source_digest() -> str:
@@ -96,22 +82,22 @@ def unavailable_reason() -> str | None:
     return None
 
 
-def config() -> AstGrepConfig:
-    """The ast-grep config: the base one, plus compix when its library is available."""
-    if unavailable_reason() is not None:
-        return AstGrepConfig(_BASE_CONFIG, ())
-    # `expandoChar: _` because `$A` is not valid compix; `_A` is an identifier.
-    text = (
-        f"{_BASE_CONFIG.read_text()}"
-        "customLanguages:\n"
-        f"  {LANG}:\n"
-        f"    libraryPath: {_library()}\n"
-        "    extensions: [cx]\n"
-        "    expandoChar: _\n"
-    )
-    return AstGrepConfig(cached_text("sgconfig", ".yml", text), ("--custom-languages", "allow"))
+class _Compix(LanguagePlugin):
+    name: ClassVar[str] = LANG
+    extensions: ClassVar[Mapping[str, str]] = MappingProxyType(dict.fromkeys(EXTENSIONS, LANG))
+
+    @override
+    def unavailable_reason(self) -> str | None:
+        return unavailable_reason()
+
+    @override
+    def custom_language(self) -> CustomLanguage:
+        # `expandoChar: _` because `$A` is not valid compix; `_A` is an identifier.
+        return CustomLanguage(LANG, _library(), ("cx",), expando_char="_")
+
+    @override
+    def outline_rules(self) -> tuple[Path, ...]:
+        return (OUTLINE_RULES,)
 
 
-def outline_rules() -> tuple[Path, ...]:
-    """Outline rules for compix; naming an unloaded language makes ast-grep reject the file."""
-    return () if unavailable_reason() is not None else (OUTLINE_RULES,)
+PLUGIN: Final = _Compix()

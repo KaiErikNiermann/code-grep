@@ -3,7 +3,7 @@
   "format": ["python"],
   "minTokens": 40,
   "threshold": 1,
-  "ignore": ["**/__pycache__/**", "**/grammars/**"],
+  "ignore": ["**/__pycache__/**", "**/grammar/**"],
   "reporters": ["console"],
   "absolute": false,
   "gitignore": true

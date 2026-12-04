@@ -22,7 +22,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple, Protocol
 
-from codegrep import cdecl, compix, css, gdscript, jsonio, ocaml, redscript, ripgrep, svelte
+from codegrep import cdecl, css, gdscript, jsonio, ocaml, plugins, ripgrep, svelte
 from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.lines import cached_lines
@@ -58,7 +58,8 @@ _KIND_MAP: Final[dict[str, SymbolKind]] = {
 
 # ast-grep infers language from the file extension for path inputs; this table is
 # only consulted for the `--lang` flag when the user searches a bare pattern.
-_EXT_LANG: Final[dict[str, str]] = {
+# Language plugins (`codegrep.plugins`) add their own extensions to it.
+_CORE_EXT_LANG: Final[dict[str, str]] = {
     ".py": "python",
     ".pyi": "python",
     ".rs": "rust",
@@ -93,17 +94,12 @@ _EXT_LANG: Final[dict[str, str]] = {
     ".kt": "kotlin",
     ".scala": "scala",
     ".swift": "swift",
-    # redscript (Cyberpunk 2077) is Swift-like; `redscript.as_swift` closes the gap.
-    ".script": "swift",
-    ".reds": "swift",
     ".php": "php",
     ".cs": "csharp",
     ".html": "html",
     ".css": "css",
     ".sh": "bash",
     ".bash": "bash",
-    # ast-grep has no compix grammar; `compix` builds and loads one (customLanguages).
-    ".cx": compix.LANG,
     ".yaml": "yaml",
     ".yml": "yaml",
     ".json": "json",
@@ -114,10 +110,21 @@ _EXT_LANG: Final[dict[str, str]] = {
 }
 
 
+# Extensions above that ast-grep does not infer itself, passed to every call.
+_AST_GREP_GLOBS: Final = (("cpp", ("*.hlsl", "*.hlsli")),)
+
+
+@functools.cache
+def _ext_lang() -> dict[str, str]:
+    """Extension to language: the core table, then the enabled plugins'."""
+    return {**_CORE_EXT_LANG, **plugins.extensions()}
+
+
+@functools.cache
 def extension_globs() -> dict[str, tuple[str, ...]]:
     """`*.ext` globs per language, from the one table of which extension is which language."""
     globs: dict[str, list[str]] = {}
-    for ext, lang in _EXT_LANG.items():
+    for ext, lang in _ext_lang().items():
         globs.setdefault(lang, []).append(f"*{ext}")
     return {lang: tuple(g) for lang, g in globs.items()}
 
@@ -169,7 +176,7 @@ _RULE_TEMPLATES: Final = (
 
 @functools.cache
 def _outline_args() -> tuple[str, ...]:
-    rules = (*_OUTLINE_RULES, _expanded_rule_templates(), *compix.outline_rules())
+    rules = (*_OUTLINE_RULES, _expanded_rule_templates(), *plugins.outline_rules())
     return (
         "outline",
         "--json=compact",
@@ -324,12 +331,12 @@ def binary() -> str:
 
 
 def language_for(path: Path) -> str | None:
-    return _EXT_LANG.get(path.suffix.lower())
+    return _ext_lang().get(path.suffix.lower())
 
 
 def _check_language(lang: str | None) -> None:
-    if lang == compix.LANG and (reason := compix.unavailable_reason()):
-        raise UnsupportedLanguageError(f"cannot read compix: {reason}")
+    if reason := plugins.unavailable_reason(lang):
+        raise UnsupportedLanguageError(f"cannot read {lang}: {reason}")
     if lang is not None and lang in UNSUPPORTED:
         raise UnsupportedLanguageError(
             f"ast-grep has no {lang} grammar, so structural search is unavailable for it. "
@@ -342,7 +349,7 @@ def _run(args: list[str], *, stdin: str | None = None) -> str:
 
 
 def _run_proc(args: list[str], *, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    sg = compix.config()
+    sg = plugins.ast_grep_config(_AST_GREP_GLOBS)
     proc = subprocess.run(  # noqa: S603 -- argv list, no shell; the binary comes from shutil.which
         [binary(), args[0], "--config", str(sg.path), *sg.flags, *args[1:]],
         input=stdin,
@@ -591,15 +598,14 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
     path = jsonio.get_str(entry, "path")
     language = jsonio.get_str(entry, "language")
     items = jsonio.get_array(entry, "items")
-    redscript_file = _is_redscript(path, language)
     if rewritten := _rewritten_source(path, language, explicit_lang=explicit_lang):
-        language, items = _best_parse(
-            rewritten, (language, items), items_mode, redscript_file=redscript_file
-        )
+        language, items = _best_parse(rewritten, (language, items), items_mode)
     outline = _outline_from_items(
         path, language, _language_items(path, language, items, items_mode)
     )
-    symbols = _with_source_signatures(outline.symbols) if redscript_file else outline.symbols
+    symbols = outline.symbols
+    if rewritten and rewritten.signatures_from_source:
+        symbols = _with_source_signatures(symbols)
     # A directory outline lists no members, as ast-grep's own does for a path, but
     # a re-parse from stdin counts as a single file and lists them.
     if rewritten and items_mode:
@@ -757,19 +763,20 @@ def _bare_let(item: JsonObject, source: bytes) -> tuple[int, int] | None:
 
 class _Rewrite(NamedTuple):
     """Source to re-parse a file from: its `--lang`, its text, and the same rewrite
-    without region macros replaced, when that differs."""
+    without region macros replaced, when that differs. The flags are those of
+    `plugins.SourceRewrite`."""
 
     lang: str
     text: str
     without_regions: str | None = None
+    all_top_level: bool = False
+    signatures_from_source: bool = False
 
 
 def _best_parse(
     rewrite: _Rewrite,
     raw: tuple[str, list[JsonValue]],
     items_mode: list[str],
-    *,
-    redscript_file: bool,
 ) -> tuple[str, list[JsonValue]]:
     """`(language, items)` of the rewrite, or of the parse beside it that lists more.
 
@@ -779,11 +786,13 @@ def _best_parse(
     the rewrite's language (the file as it was, the rewrite without its region
     macros replaced) the one that lists the most is kept, the rewrite on a tie.
     """
-    parse = functools.partial(_reparse, items_mode=items_mode, redscript_file=redscript_file)
-    language, items = parse((rewrite.lang, rewrite.text), language=raw[0])
+    # Every top-level name, when the rewritten language keeps only exports.
+    mode = ["--items", "structure"] if items_mode and rewrite.all_top_level else items_mode
+    parse = functools.partial(_reparse, items_mode=mode, language=raw[0])
+    language, items = parse((rewrite.lang, rewrite.text))
     others = [raw]
     if rewrite.without_regions is not None:
-        others.append(parse((rewrite.lang, rewrite.without_regions), language=raw[0]))
+        others.append(parse((rewrite.lang, rewrite.without_regions)))
     best = max(
         (o for o in others if o[0] == language), key=lambda o: _item_count(o[1]), default=None
     )
@@ -803,21 +812,14 @@ def _item_count(items: list[JsonValue]) -> int:
 
 
 def _reparse(
-    rewritten: tuple[str, str], items_mode: list[str], language: str, *, redscript_file: bool
+    rewritten: tuple[str, str], items_mode: list[str], language: str
 ) -> tuple[str, list[JsonValue]]:
     """`(language, items)` of the outline of `rewritten`'s `(--lang, source)`, read from stdin."""
-    # redscript has no `public` on a type and no modules: every top-level name is
-    # global, but Swift's `exports` keeps only what is marked `public`.
-    mode = ["--items", "structure"] if items_mode and redscript_file else items_mode
-    stdin_args = [*_outline_args(), *mode, "--stdin", "--lang", rewritten[0]]
+    stdin_args = [*_outline_args(), *items_mode, "--stdin", "--lang", rewritten[0]]
     reparsed = _outline_records(_run(stdin_args, stdin=rewritten[1]))
     record = jsonio.obj(reparsed[0]) if reparsed else {}
     # A C++ header re-parsed from C reports the grammar that actually read it.
     return jsonio.get_str(record, "language", language), jsonio.get_array(record, "items")
-
-
-def _is_redscript(path: str, language: str) -> bool:
-    return language == "Swift" and Path(path).suffix.lower() in redscript.EXTENSIONS
 
 
 def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> _Rewrite | None:
@@ -832,8 +834,13 @@ def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> _Rewr
             if source is None
             else _c_rewrite(path, source, c_lang, explicit_lang=explicit_lang)
         )
-    if _is_redscript(path, language) and (source := _source(path)) is not None:
-        return _Rewrite("swift", redscript.as_swift(source))
+    if found := plugins.rewrite(path, language, _source):
+        return _Rewrite(
+            found.lang,
+            found.text,
+            all_top_level=found.all_top_level,
+            signatures_from_source=found.signatures_from_source,
+        )
     return None
 
 
