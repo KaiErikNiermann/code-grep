@@ -1,7 +1,7 @@
 [project]
 name = "code-grep"
 version = "0.1.0"
-description = "Structure-aware code reading: outline, node-bounded reads, symbol-annotated search and build-output triage. The engine behind the /code-grep skill."
+description = "Structure-aware code reading: outline, node-bounded reads, symbol-annotated search and build-output triage. The engine behind the code-grep Claude Code skill."
 authors = [
     {name = "Kai Erik Niermann", email = "61298289+KaiErikNiermann@users.noreply.github.com"}
 ]
