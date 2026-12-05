@@ -19,3 +19,4 @@ CLAUDE.md
 .env
 .playwright-mcp/
 .claude/worktrees/
+.upstream-issues/
