@@ -20,3 +20,5 @@ CLAUDE.md
 .playwright-mcp/
 .claude/worktrees/
 .upstream-issues/
+known-issues.md
+.mypy_cache/
