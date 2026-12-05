@@ -19,20 +19,6 @@ poetry run cg <command>
 
 Everything here is **read-only**. No command in this skill modifies a file.
 
-## Why this exists
-
-Profiling 42,297 tool calls across 1,366 sessions found three costly habits:
-
-- **74% of `sed` calls were `sed -n 'A,Bp' file`** — guessing a line window.
-  **27% of those re-read lines already read**, because the guess cut a
-  definition in half.
-- **`grep` was used 15,357 times; `ast-grep` 19 times; the LSP once** — despite
-  a standing structural-first instruction. Friction beat intent.
-- **The most common pattern in the whole corpus was `'^error'` (501 uses)**,
-  which discards rustc's location line and so throws away the file and line.
-
-`cg` removes the friction rather than restating the intent.
-
 ## The decision table
 
 | You want | Command | Not |
