@@ -233,8 +233,7 @@ _NAMESPACE_MACRO: Final = re.compile(
 # tree-sitter-c's `linkage_specification` takes a function definition, a
 # declaration or a `{}` list, not a typedef, so `extern "C" typedef T (*f)(int);`
 # reads `typedef` as a type name and `T(...)` as a function. The linkage is
-# blanked to its width, leaving a plain typedef
-# (.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md).
+# blanked to its width, leaving a plain typedef.
 _LINKAGE_BEFORE_TYPEDEF: Final = re.compile(r'\bextern\s+"C(?:\+\+)?"\s+(?=typedef\b)')
 # A macro that declares a local, written with a storage class in a function body
 # (`static EIGEN_DECLARE_CONST_Packet4f(half, 0.5f);`, the kernel's

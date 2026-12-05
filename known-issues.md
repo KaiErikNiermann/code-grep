@@ -291,7 +291,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-01.
 
 ## ~~9. `cg outline` / `cg show F@name` lose most functions in a C file that uses `Py_BEGIN_ALLOW_THREADS`~~
 
-**Fixed** in `fb6af39`. Two causes, not one. (1) ast-grep's default C/C++ `function` outline rules (0.45.3 through 0.50.0) only match a `function_declarator` directly under `function_definition`, so every function returning a pointer or C++ reference (`PyObject *f(...)`, `int &g()`) is never listed; cg now passes `src/codegrep/outline_rules.yml` through `--outline-rules`. (2) The bare macros make tree-sitter read the next statement as a K&R function; for C/C++ files that use them, cg re-parses a copy via `--stdin` with each macro replaced by the brace or `;` it expands to, padded to the same width. psutil's C sources went from 206 to 366 functions. Upstream record: `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
+**Fixed** in `fb6af39`. Two causes, not one. (1) ast-grep's default C/C++ `function` outline rules (0.45.3 through 0.50.0) only match a `function_declarator` directly under `function_definition`, so every function returning a pointer or C++ reference (`PyObject *f(...)`, `int &g()`) is never listed; cg now passes `src/codegrep/outline_rules.yml` through `--outline-rules`. (2) The bare macros make tree-sitter read the next statement as a K&R function; for C/C++ files that use them, cg re-parses a copy via `--stdin` with each macro replaced by the brace or `;` it expands to, padded to the same width. psutil's C sources went from 206 to 366 functions.
 
 In psutil's `psutil/arch/osx/cpu.c` (7 top-level `PyObject *` functions, e.g. `psutil_per_cpu_times` at line 376), `cg outline` reports 4 symbols, two of which are `if` statements labelled `fn`, and every `PyObject *psutil_*` function is missing. `cg show F@name` then fails for them, and `cg show F:N` inside one says "no enclosing definition":
 
@@ -376,7 +376,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
 
 ## ~~13. `cg errors` reads a log with CRLF line endings as "no diagnostics"~~
 
-**Fixed** in `bf69bd4`. A regression from the fix for issue 8: `rich.text.Text.from_ansi` keeps only what follows the last `\r` on each line, so a CRLF line comes out empty. `parse_all` now replaces `\r\n` with `\n` before stripping colour. Upstream record: `.upstream-issues/rich-from-ansi-blanks-crlf-lines-2026-10-12.md` (Textualize/rich#4090).
+**Fixed** in `bf69bd4`. A regression from the fix for issue 8: `rich.text.Text.from_ansi` keeps only what follows the last `\r` on each line, so a CRLF line comes out empty. `parse_all` now replaces `\r\n` with `\n` before stripping colour. Upstream: Textualize/rich#4090.
 
 ```
 $ ruff check --output-format=concise bait.py | sed 's/$/\r/' | cg errors; echo "exit=$?"
@@ -470,7 +470,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-12.
 
 ## ~~18. `cg outline` misses `T ***f`, misnames a function returning a function pointer, and lists no inline C++ methods~~
 
-**Fixed** in `b5d406e`. The supplemental rules now descend through any number of pointer and reference wrappers. A parenthesized declarator name is reduced to its identifier, and a member rule lists C++ methods defined in the class body. Recorded in `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`.
+**Fixed** in `b5d406e`. The supplemental rules now descend through any number of pointer and reference wrappers. A parenthesized declarator name is reduced to its identifier, and a member rule lists C++ methods defined in the class body.
 
 Stress-testing issue 9:
 
@@ -711,7 +711,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-27.
 
 ## ~~28. GDScript (`.gd`) is not supported, and `--lang python` gives a near-empty outline that looks valid~~
 
-**Fixed** in `618db51`. `src/codegrep/gdscript.py` outlines `.gd` files (and any file named with `--lang gdscript`) with py-tree-sitter and the `tree-sitter-gdscript` wheel: `class_name`, signals, enums, constants, variables, functions and inner classes with their members. Directories are walked for `.gd` files with `rg --files`. `cg show` and `cg find` follow from the outline, `cg find --lang gdscript` globs `*.gd`, and `cg ast` refuses GDScript with a reason, since ast-grep still cannot parse it. `cg outline main.gd` lists 82 symbols; the project's directory outline, 595. py-tree-sitter is held below 0.26, whose 0.26.0 release segfaults walking the tree (`.upstream-issues/py-tree-sitter-point-use-after-free-segfault-2026-11-03.md`).
+**Fixed** in `618db51`. `src/codegrep/gdscript.py` outlines `.gd` files (and any file named with `--lang gdscript`) with py-tree-sitter and the `tree-sitter-gdscript` wheel: `class_name`, signals, enums, constants, variables, functions and inner classes with their members. Directories are walked for `.gd` files with `rg --files`. `cg show` and `cg find` follow from the outline, `cg find --lang gdscript` globs `*.gd`, and `cg ast` refuses GDScript with a reason, since ast-grep still cannot parse it. `cg outline main.gd` lists 82 symbols; the project's directory outline, 595. py-tree-sitter is held below 0.26, whose 0.26.0 release segfaults walking the tree (py-tree-sitter #472, #505).
 
 Godot's GDScript has no grammar in `cg`. Outlining a `.gd` file fails, and the nearest-looking override parses it as Python, which recovers on two top-level lines and silently drops every `func`:
 
@@ -732,7 +732,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-10-28.
 
 ## ~~29. A C prototype is missing from the outline, and each `struct T` parameter in it is listed as a struct, all at the first one's column~~
 
-**Fixed** in `1eefb03`. `cg-c-prototype` and `cg-cpp-prototype` in `src/codegrep/outline_rules.yml` list a top-level declaration whose declarator is a function's own, directly or under pointer or reference wrappers, so `int point_dist(...)` and `const char *name_of(...)` are listed; `int (*fp)(int);` stays a variable and a prototype inside a function body is not listed. In C, the bundled `c-global-variable` rule claims `char *f(void);` first as a variable, and `_c_family_items` in `src/codegrep/astgrep.py` re-kinds it. The same function drops a struct, union, enum or class specifier with no body unless it is a whole forward declaration (`struct opaque;`). The repro now lists `struct point` and `fn point_dist` (3:5). On CPython 3.14's 306 installed headers: 3,243 prototypes added, 375 re-kinded from variable, 218 struct and 5 enum references dropped, none of them definitions; on libstdc++'s `bits/`, 748 added and 68 references dropped. The bundled-rule gaps are recorded in `.upstream-issues/ast-grep-outline-c-prototypes-missing-and-type-references-listed-2026-11-04.md`.
+**Fixed** in `1eefb03`. `cg-c-prototype` and `cg-cpp-prototype` in `src/codegrep/outline_rules.yml` list a top-level declaration whose declarator is a function's own, directly or under pointer or reference wrappers, so `int point_dist(...)` and `const char *name_of(...)` are listed; `int (*fp)(int);` stays a variable and a prototype inside a function body is not listed. In C, the bundled `c-global-variable` rule claims `char *f(void);` first as a variable, and `_c_family_items` in `src/codegrep/astgrep.py` re-kinds it. The same function drops a struct, union, enum or class specifier with no body unless it is a whole forward declaration (`struct opaque;`). The repro now lists `struct point` and `fn point_dist` (3:5). On CPython 3.14's 306 installed headers: 3,243 prototypes added, 375 re-kinded from variable, 218 struct and 5 enum references dropped, none of them definitions; on libstdc++'s `bits/`, 748 added and 68 references dropped.
 
 A top-level function declaration (a prototype, as in every header) is not outlined. The `struct point` types in its parameter list are, one per parameter, with no range, and both are placed on the first parameter's `struct`:
 
@@ -756,7 +756,7 @@ Observed with `cg 0.1.0` (editable, `src/codegrep`), 2026-11-03.
 
 ## ~~30. `.svelte` files cannot be outlined without `--lang`, and with `--lang typescript` the markup is silently missing~~
 
-**Fixed** in `af28ec0`, with `e90222f` for the props. `src/codegrep/svelte.py` finds the `<script>` bodies with tree-sitter-svelte; ast-grep outlines them from stdin as their own language (`lang="ts"`, else JavaScript) with the rest of the file blanked, so lines and columns are the real file's. `{#snippet}` blocks are listed as definitions (kind `snippet`), also when passed to a child component, and a nested one is its parent's member. The header says `Svelte`, and `--lang typescript` or `javascript` on a `.svelte` still reads it as a component. Props destructured from `$props()` were missing too, since ast-grep lists no destructured binding in any TypeScript or JavaScript file; `e90222f` lists each one (`.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`). Directory outlines walk `.svelte` files, `cg find --lang svelte` searches them, and `cg ast` refuses them with a reason. `src/App.svelte` there now outlines to 54 symbols under `Svelte`. On 314 local components no script definition that `--lang typescript` found is lost (the differences are 3 corrupt files, `{@const}` template locals and markup misread as TypeScript), and 242 destructured bindings are added.
+**Fixed** in `af28ec0`, with `e90222f` for the props. `src/codegrep/svelte.py` finds the `<script>` bodies with tree-sitter-svelte; ast-grep outlines them from stdin as their own language (`lang="ts"`, else JavaScript) with the rest of the file blanked, so lines and columns are the real file's. `{#snippet}` blocks are listed as definitions (kind `snippet`), also when passed to a child component, and a nested one is its parent's member. The header says `Svelte`, and `--lang typescript` or `javascript` on a `.svelte` still reads it as a component. Props destructured from `$props()` were missing too, since ast-grep lists no destructured binding in any TypeScript or JavaScript file; `e90222f` lists each one. Directory outlines walk `.svelte` files, `cg find --lang svelte` searches them, and `cg ast` refuses them with a reason. `src/App.svelte` there now outlines to 54 symbols under `Svelte`. On 314 local components no script definition that `--lang typescript` found is lost (the differences are 3 corrupt files, `{@const}` template locals and markup misread as TypeScript), and 242 destructured bindings are added.
 
 Seen 2026-11-04 in a Svelte GUI crate (`crates/app-gui`), cg 0.1.0:
 
@@ -859,7 +859,7 @@ kinds.ts TypeScript
 exit=0
 ```
 
-`--json` gives `"kind": "class"`, `"raw_kind": "struct"` for `Rating`, so `cg outline --kind type` leaves it out and `--kind class` includes it. ast-grep's `ts-top-level-const-typed` rule does not check the keyword, which is why `typed` is a constant (recorded in `.upstream-issues/ast-grep-outline-ts-destructuring-missing-or-named-for-pattern-2026-11-04.md`; destructured bindings were fixed in `e90222f`, a plain typed `let` was not).
+`--json` gives `"kind": "class"`, `"raw_kind": "struct"` for `Rating`, so `cg outline --kind type` leaves it out and `--kind class` includes it. ast-grep's `ts-top-level-const-typed` rule does not check the keyword, which is why `typed` is a constant (destructured bindings were fixed in `e90222f`, a plain typed `let` was not).
 
 **Severity:** low. The name and position are right; the kind is wrong.
 
@@ -922,7 +922,7 @@ members.hpp Cpp
 exit=0
 ```
 
-Raw `ast-grep outline` 0.51.1 gives `method: h` and `field: f, g`. Its `cpp-member-method` rule requires the declaration's declarator to be a `function_declarator`; a pointer or reference return type wraps it, and `cpp-member-field` then claims the declaration as a field. This is the in-class form of the pointer-returning gap in `.upstream-issues/ast-grep-outline-skips-c-pointer-returning-functions-2026-10-11.md`. `void* operator new(size_t)` declared in a class is missing for the same reason.
+Raw `ast-grep outline` 0.51.1 gives `method: h` and `field: f, g`. Its `cpp-member-method` rule requires the declaration's declarator to be a `function_declarator`; a pointer or reference return type wraps it, and `cpp-member-field` then claims the declaration as a field. This is the in-class form of ast-grep's gap with pointer-returning C functions (issue 18). `void* operator new(size_t)` declared in a class is missing for the same reason.
 
 **Severity:** medium. `cg outline --kind method` leaves these methods out, and every C++ class with pointer-returning accessors is affected.
 
@@ -979,7 +979,7 @@ ast-grep skips an empty file and a file that is not UTF-8 (CPython's Latin-1 tes
 
 ## ~~42. A typedef through a calling-convention macro is named after the macro, and an `extern "C"` typedef is listed as a function~~
 
-**Fixed** in `589e7fc`. Found 2026-11-04 by the sweep (Tracy's profiler), cg 0.1.0: `typedef LONG (WINAPI *t_Fn)(int);` was named `WINAPI`, and `extern "C" typedef BOOL (WINAPI *t_X)(void);` was a function named `(WINAPI *t_X)`. The typedef rules skip a `type_identifier` inside an `ERROR` (where tree-sitter puts the unknown macro), and `extern "C"` before `typedef` is blanked before the re-parse, since tree-sitter-c's `linkage_specification` has no typedef body (`.upstream-issues/tree-sitter-c-extern-c-typedef-misparsed-2026-11-04.md`).
+**Fixed** in `589e7fc`. Found 2026-11-04 by the sweep (Tracy's profiler), cg 0.1.0: `typedef LONG (WINAPI *t_Fn)(int);` was named `WINAPI`, and `extern "C" typedef BOOL (WINAPI *t_X)(void);` was a function named `(WINAPI *t_X)`. The typedef rules skip a `type_identifier` inside an `ERROR` (where tree-sitter puts the unknown macro), and `extern "C"` before `typedef` is blanked before the re-parse, since tree-sitter-c's `linkage_specification` has no typedef body.
 
 **Severity:** low.
 
@@ -1038,7 +1038,7 @@ Why it matters: the first message sends the user down a dead end, and an OCaml p
 
 ## ~~47. `cg outline` on a CSS file reports "no symbols found" with exit 0~~
 
-**Fixed** in `c5fcbe0`. `src/codegrep/css.py` outlines CSS with tree-sitter-css: each rule under its selectors, each block at-rule under its prelude (`@layer base`, `@media (min-width: 40rem)`, `@theme`), custom properties as variables, keyframe selectors as members, nested to any depth. ast-grep's outline rules could not do it, since they name an item after one captured node. `cg show F@'@layer base'` and `cg show F@--gap` work; `cg ast --lang css` still goes to ast-grep. On the issue's `base.css`, the `@layer base` block lists its rules and its `@media` block. Over 2,740 local stylesheets: 173,302 items, 3 misnamed by tree-sitter-css's missing Media Queries 4 range syntax (`.upstream-issues/tree-sitter-css-media-range-syntax-with-calc-misparsed-2026-11-24.md`).
+**Fixed** in `c5fcbe0`. `src/codegrep/css.py` outlines CSS with tree-sitter-css: each rule under its selectors, each block at-rule under its prelude (`@layer base`, `@media (min-width: 40rem)`, `@theme`), custom properties as variables, keyframe selectors as members, nested to any depth. ast-grep's outline rules could not do it, since they name an item after one captured node. `cg show F@'@layer base'` and `cg show F@--gap` work; `cg ast --lang css` still goes to ast-grep. On the issue's `base.css`, the `@layer base` block lists its rules and its `@media` block. Over 2,740 local stylesheets: 173,302 items, 3 misnamed by tree-sitter-css's missing Media Queries 4 range syntax.
 
 
 Seen 2026-11-13 in ninja-keys `docs/src/styles/base.css` (112 lines: an `@layer base` block holding about 15 rules and an `@media` block):
@@ -1065,7 +1065,7 @@ $ cg show stage1/expr.cx@parse_call
 error: no parseable structure in stage1/expr.cx. If ast-grep does not know its extension, pass --lang to name the language.
 ```
 
-compix is a shell-like language that compiles to POSIX sh; ast-grep has no grammar for it. `src/codegrep/compix.py` now carries the generated parser of `tree-sitter-compix` (`src/codegrep/grammars/compix/`, with its commit in `PROVENANCE.md`), compiles it with `cc` into `~/.cache/codegrep/` on first use and hands it to ast-grep through a generated `sgconfig.yml` `customLanguages` entry, with `--custom-languages allow` (ast-grep 0.51 ignores native libraries otherwise). `outline_rules_compix.yml` lists `fn` and `proc` as functions and top-level `const` as constants, `let` and `var` as variables. `cg outline`, `cg show FILE@name`, `cg show FILE:LINE`, `cg find` (enclosing symbol) and `cg ast` work on `.cx`; `cg find --lang compix` globs `*.cx`. Without a C compiler the other languages are unaffected and compix reports why it cannot be read. Limits: `use` and `sh '...'` are not listed (ast-grep's outline rules accept no import symbol type, see `.upstream-issues/ast-grep-outline-rules-for-ignored-custom-language-fail-opaquely-2026-11-16.md`), a `.cx` file in a directory outline is skipped silently when the grammar cannot be built, and a pattern for `cg ast` must itself parse as compix (`$A` metavariables are written with `_` as the expando character, which is a valid identifier).
+compix is a shell-like language that compiles to POSIX sh; ast-grep has no grammar for it. `src/codegrep/compix.py` now carries the generated parser of `tree-sitter-compix` (`src/codegrep/grammars/compix/`, with its commit in `PROVENANCE.md`), compiles it with `cc` into `~/.cache/codegrep/` on first use and hands it to ast-grep through a generated `sgconfig.yml` `customLanguages` entry, with `--custom-languages allow` (ast-grep 0.51 ignores native libraries otherwise). `outline_rules_compix.yml` lists `fn` and `proc` as functions and top-level `const` as constants, `let` and `var` as variables. `cg outline`, `cg show FILE@name`, `cg show FILE:LINE`, `cg find` (enclosing symbol) and `cg ast` work on `.cx`; `cg find --lang compix` globs `*.cx`. Without a C compiler the other languages are unaffected and compix reports why it cannot be read. Limits: `use` and `sh '...'` are not listed (ast-grep's outline rules accept no import symbol type), a `.cx` file in a directory outline is skipped silently when the grammar cannot be built, and a pattern for `cg ast` must itself parse as compix (`$A` metavariables are written with `_` as the expando character, which is a valid identifier).
 
 **Severity:** medium for the compix repository, whose compiler is 4,000 lines of `.cx`.
 
