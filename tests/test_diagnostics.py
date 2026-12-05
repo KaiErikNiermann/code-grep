@@ -22,7 +22,7 @@ from codegrep.diagnostics import (
     parse_tsc,
     parse_xenon,
 )
-from codegrep.models import Severity
+from codegrep.models import Diagnostic, Severity
 
 RUSTC = """\
    Compiling foo v0.1.0 (/home/x/foo)
@@ -257,3 +257,56 @@ class TestAutoDetect:
 
         with pytest.raises(ValueError, match="unknown tool"):
             parse_all("x", tool="nope")
+
+
+def _fixture(name: str) -> str:
+    return (FIXTURES / name).read_text()
+
+
+def _rows(
+    diags: tuple[Diagnostic, ...],
+) -> list[tuple[str, str | None, int | None, int | None, str | None]]:
+    return [(d.severity.value, d.file, d.line, d.column, d.code) for d in diags]
+
+
+class TestOcamlExcerpts:
+    # ocamlc 5.5.0 output (TASK-8): since 4.08 a source excerpt sits between the
+    # `File` line and the message, so the message can be many lines below it.
+    def test_every_form_in_the_captured_log(self) -> None:
+        diags = parse_ocaml(_fixture("ocaml-5.5.txt"))
+        assert _rows(diags) == [
+            ("error", "a.ml", 4, 5, None),
+            ("warning", "d.ml", 1, 9, "partial-match"),
+            ("error", "d.ml", 11, 9, None),
+            ("error", "e.ml", 1, 9, "partial-match"),
+            ("error", "e.ml", 8, 9, None),
+            ("warning", "i.ml", 2, 9, "foo"),
+            ("warning", "k.ml", 1, 9, "partial-match"),
+            ("error", "m.ml", 2, 1, None),
+        ]
+
+    def test_indented_continuation_lines_join_the_message(self) -> None:
+        (first, *_) = parse_ocaml(_fixture("ocaml-5.5.txt"))
+        assert first.message == (
+            "The constructor KaTeX expects 3 argument(s), but is applied here to 2 argument(s)"
+        )
+
+    def test_location_without_characters(self) -> None:
+        (d,) = parse_ocaml('File "lib/a.ml", line 1:\nError: The implementation does not match\n')
+        assert (d.file, d.line, d.column) == ("lib/a.ml", 1, None)
+
+    def test_dune_build_log_is_auto_detected(self) -> None:
+        log = (
+            'File "lib/core/TeX_like.ml", line 19, characters 4-17:\n'
+            "19 |   | KaTeX (_, xs) | Footnote xs -> sketch_content buf xs\n"
+            "         ^^^^^^^^^^^^^\n"
+            'Error: The constructor "KaTeX" expects 3 argument(s),\n'
+            "       but is applied here to 2 argument(s)\n"
+        )
+        (d,) = parse_all(log)
+        assert (d.tool, d.file, d.line, d.severity) == (
+            "ocaml",
+            "lib/core/TeX_like.ml",
+            19,
+            Severity.ERROR,
+        )

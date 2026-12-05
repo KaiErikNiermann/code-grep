@@ -39,6 +39,7 @@ _SEV: Final[dict[str, Severity]] = {
     "note": Severity.NOTE,
     "info": Severity.NOTE,
     "help": Severity.NOTE,
+    "alert": Severity.WARNING,
 }
 
 
@@ -404,34 +405,67 @@ def parse_gcc(text: str) -> tuple[Diagnostic, ...]:
 
 
 # --- OCaml / dune ------------------------------------------------------------
-# `File "src/foo.ml", line 12, characters 4-9:` then `Error: ...` on the next line.
+# `File "src/foo.ml", line 12, characters 4-9:`, then since OCaml 4.08 a source
+# excerpt (`12 | code`, a caret line, `...` where a long one is cut), then the
+# message: `Error: ...`, `Warning 8 [partial-match]: ...`, `Error (warning 8
+# [partial-match]): ...` under -warn-error, or `Alert deprecated: ...`. The
+# message's own continuation lines are indented. dune passes all of it through
+# and reports its own errors (in `dune` files) the same way.
 _OCAML_LOC: Final = re.compile(
-    r'^File "(?P<file>[^"]+)", line[s]? (?P<line>\d+)(?:-\d+)?, characters (?P<col>\d+)'
+    r'^File "(?P<file>[^"]+)", lines? (?P<line>\d+)(?:-\d+)?(?:, characters (?P<col>\d+)-\d+)?:'
 )
-_OCAML_SEV: Final = re.compile(r"^(?P<sev>Error|Warning)(?:\s+\d+)?:\s*(?P<msg>.*)$")
+_OCAML_EXCERPT: Final = re.compile(r"^(?:\d+ \|.*|\^+|\.\.\.)$")
+_OCAML_SEV: Final = re.compile(
+    r"^(?P<sev>Error|Warning|Alert)"
+    r"(?: \((?:warning|alert) (?P<as>[^)]*)\)| (?P<num>\d+)(?: \[(?P<name>[\w-]+)\])?| (?P<alert>[\w-]+))?"
+    r":\s*(?P<msg>.*)$"
+)
+_OCAML_CODE: Final = re.compile(r"\[(?P<name>[\w-]+)\]|(?P<word>[\w-]+)$")
 
 
 def parse_ocaml(text: str) -> tuple[Diagnostic, ...]:
-    out: list[Diagnostic] = []
     lines = text.splitlines()
+    out: list[Diagnostic] = []
     for i, line in enumerate(lines):
         if (loc := _OCAML_LOC.match(line.strip())) is None:
             continue
-        for nxt in lines[i + 1 : i + 3]:
-            if (sev := _OCAML_SEV.match(nxt.strip())) is not None:
-                out.append(
-                    Diagnostic(
-                        tool="ocaml",
-                        severity=_sev(sev.group("sev")),
-                        file=loc.group("file"),
-                        line=int(loc.group("line")),
-                        column=int(loc.group("col")) + 1,
-                        code=None,
-                        message=sev.group("msg").strip(),
-                    )
-                )
-                break
+        j = i + 1
+        while j < len(lines) and _OCAML_EXCERPT.match(lines[j].strip()):
+            j += 1
+        if j == len(lines) or (sev := _OCAML_SEV.match(lines[j].strip())) is None:
+            continue
+        col = loc.group("col")
+        out.append(
+            Diagnostic(
+                tool="ocaml",
+                severity=_sev(sev.group("sev")),
+                file=loc.group("file"),
+                line=int(loc.group("line")),
+                column=int(col) + 1 if col is not None else None,
+                code=_ocaml_code(sev),
+                message=" ".join([sev.group("msg").strip(), *_indented_after(lines, j)]),
+            )
+        )
     return tuple(out)
+
+
+def _ocaml_code(sev: re.Match[str]) -> str | None:
+    if (inner := sev.group("as")) is not None:
+        # `warning 8 [partial-match]` -> `partial-match`; `alert foo` -> `foo`.
+        if (c := _OCAML_CODE.search(inner)) is not None:
+            return c.group("name") or c.group("word")
+        return inner
+    return sev.group("name") or sev.group("num") or sev.group("alert")
+
+
+def _indented_after(lines: list[str], head: int) -> list[str]:
+    """The indented, non-blank lines that continue the message on line `head`."""
+    out: list[str] = []
+    for line in lines[head + 1 :]:
+        if not line.strip() or not line[0].isspace():
+            break
+        out.append(line.strip())
+    return out
 
 
 # --- pytest ------------------------------------------------------------------
