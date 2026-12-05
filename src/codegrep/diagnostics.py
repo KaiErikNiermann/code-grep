@@ -684,7 +684,7 @@ def parse_xenon(text: str) -> tuple[Diagnostic, ...]:
 # Also the order auto-detection runs them in: `ruff` and `cc` share the
 # `file:line:col:` shape, so the more specific parser (a lint code) is given the
 # first chance to claim a line. One table, so a parser added here is auto-detected
-# too (xenon, issue 50, had to be added to a second list as well).
+# too (xenon once had to be added to a second list as well).
 PARSERS: Final[dict[str, Parser]] = {
     "cargo": parse_rustc,
     "tsc": parse_tsc,

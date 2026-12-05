@@ -242,8 +242,7 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
 Every bug, surprise, rough edge or missing capability hit while using `cg` is
 filed in the same turn: as a **new task with the `bug` label on the Backlog.md
 board** when the checkout has one (`backlog/`, local planning), otherwise as a
-GitHub issue on the repository. Not as an entry in `known-issues.md`. That file is now the
-historical record of issues 1-52 only; add nothing new to it.
+GitHub issue on the repository.
 
 ```bash
 cd "$(realpath ~/.claude/skills/code-grep)/../.." && backlog task create \

@@ -1,6 +1,6 @@
-"""Regression fixtures for every entry in `known-issues.md`, and the cases next to them.
+"""Regression fixtures for the first 52 bugs fixed in `cg`, and the cases next to them.
 
-Each class is named for the issue it guards. Beyond the issue's own repro, each
+Each class is named for the bug it guards, numbered in the order they were found. Beyond the issue's own repro, each
 also pins the adjacent shapes found by stress-testing the fix: the other spellings,
 path shapes, line endings and grammar forms the same bug would have reached.
 Sample sources live in `tests/fixtures/`; captured tool output is used verbatim.

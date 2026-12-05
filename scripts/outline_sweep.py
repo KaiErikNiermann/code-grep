@@ -9,7 +9,7 @@ For every symbol, members included:
   - its span contains its name line.
 For up to three top-level symbols per file, `cg show FILE@name` must succeed.
 Prints counts per extension and up to five examples per (extension, check).
-Found known issues 39-45 on a sample of local source checkouts.
+Its first runs, over a sample of local source checkouts, found seven outline bugs.
 """
 
 from __future__ import annotations

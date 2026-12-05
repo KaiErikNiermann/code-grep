@@ -188,7 +188,7 @@ class TestOthers:
 
     def test_xenon_every_infraction_form(self) -> None:
         # Message formats from xenon 0.9.3, `xenon/core.py` `find_infractions`,
-        # as `logging` prints them (known issue 50).
+        # as `logging` prints them.
         diags = parse_xenon(
             'ERROR:xenon:block "src/codegrep/paths.py:23 check_paths" has a rank of B\n'
             'ERROR:xenon:src/a.py:9 "K.m" block has a rank of D\n'

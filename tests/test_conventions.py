@@ -1,12 +1,12 @@
-"""Conventions that make a whole class of known issue fail here instead of in use.
+"""Conventions that make a whole class of past bug fail here instead of in use.
 
-Most of the 52 issues in known-issues.md were one of two kinds:
+Most of the bugs fixed in `cg` so far were one of two kinds:
 
-- a language `cg` maps but reads as an empty, successful outline (issues 6, 28,
-  30, 46, 47 and others): every mapped language must outline a minimal snippet;
-- a tool output that reads as "no diagnostics" (issues 3, 13, 15, 31, 50): every
-  parser must find its sample by name and by auto-detection, with CRLF line ends
-  and with colour codes.
+- a language `cg` maps but reads as an empty, successful outline (Lua, OCaml,
+  CSS and others): every mapped language must outline a minimal snippet;
+- a tool output that reads as "no diagnostics" (ruff, pyrefly, xenon and
+  others): every parser must find its sample by name and by auto-detection,
+  with CRLF line ends and with colour codes.
 
 A language or parser added without a case here fails `test_every_*_has_a_case`.
 """

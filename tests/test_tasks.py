@@ -1,4 +1,4 @@
-"""Regression tests for bugs filed on the Backlog.md board (TASK-N), after known-issues.md closed."""
+"""Regression tests for bugs filed on the Backlog.md board (TASK-N), from bug 53 on."""
 
 from __future__ import annotations
 

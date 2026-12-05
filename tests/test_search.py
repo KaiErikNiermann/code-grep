@@ -313,7 +313,7 @@ class TestLanguageDetection:
             ("a.py", "python"),
             ("a.rs", "rust"),
             ("a.tsx", "tsx"),
-            # OCaml is outlined with tree-sitter-ocaml, not ast-grep (issue 46).
+            # OCaml is outlined with tree-sitter-ocaml, not ast-grep.
             ("a.mli", "ocaml"),
             ("a.hs", "haskell"),
             ("a.zzz", None),
@@ -340,7 +340,7 @@ class TestFailLoud:
             search.find("anything", ("definitely/not/here/",), SearchOptions())
 
     def test_unsupported_language_names_the_limitation(self, tmp_path: Path) -> None:
-        # OCaml outlines (issue 46), but structural search still needs ast-grep.
+        # OCaml outlines, but structural search still needs ast-grep.
         (tmp_path / "a.ml").write_text("let x = 1\n")
         with pytest.raises(astgrep.UnsupportedLanguageError, match="no ocaml grammar"):
             astgrep.search("let $X = 1", (str(tmp_path),), lang="ocaml")

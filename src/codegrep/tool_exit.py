@@ -4,7 +4,7 @@ rg and ast-grep exit 1 for "no matches", which is not an error. Any other status
 is a failure even when the tool printed something first: rg exits 2 with some
 hits when a path was unreadable, and a crash mid-stream leaves half a JSON
 stream. Judging failure by empty stdout instead (`returncode != 0 and not
-stdout`) let such a partial result pass as complete (known issue 11).
+stdout`) let such a partial result pass as complete.
 """
 
 from __future__ import annotations
