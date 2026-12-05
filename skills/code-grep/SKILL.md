@@ -225,22 +225,21 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
 
 ## Reporting a `cg` problem
 
-Every bug, surprise, rough edge or missing capability hit while using `cg` is
-filed in the same turn: as a **new task with the `bug` label on the Backlog.md
-board** when the checkout has one (`backlog/`, local planning), otherwise as a
-GitHub issue on the repository.
+Every bug, surprise, rough edge or missing capability hit while using `cg`,
+whether by an agent or a person, is reported in the same turn as an issue at
+<https://github.com/KaiErikNiermann/code-grep/issues>. Search the open issues
+first and add to one that already covers the problem instead of opening a
+second one.
 
 ```bash
-cd "$(realpath ~/.claude/skills/code-grep)/../.." && backlog task create \
-  "cg show F@name returns the prototype, not the definition" \
-  --type bug -l bug --priority Medium \
-  -d "What was observed, with a copy-pasteable repro (command, output, exit code), the cg version and the file it was seen on. Severity and why it matters." \
-  --ac "the repro gives the right result" --ac "a regression test covers it" --plain
+gh issue list -R KaiErikNiermann/code-grep --search "prototype definition"
+gh issue create -R KaiErikNiermann/code-grep --label bug \
+  --title "cg show F@name returns the prototype, not the definition" \
+  --body "What was observed, with a copy-pasteable repro (command, output, exit code), the output of \`cg --version\` and the file it was seen on. Severity and why it matters."
 ```
 
-The description is rendered Markdown: one paragraph per line, not
-hard-wrapped. Search the board first (`backlog search "<words>" --plain`) and
-extend a task that already covers the problem instead of filing a second one.
-When the fix lands, set the task Done with a final summary naming the commit.
-Falling back to `grep`/`sed` because `cg` misbehaved is fine, but only after
-the task is filed.
+Use `--label enhancement` for a missing capability. Without `gh`, open the
+same issue in the browser. The body is rendered
+Markdown: one paragraph per line, not hard-wrapped. Falling back to
+`grep`/`sed` because `cg` misbehaved is fine, but only after the issue is
+filed.
