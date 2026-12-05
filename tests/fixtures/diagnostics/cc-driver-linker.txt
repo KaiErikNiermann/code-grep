@@ -1,0 +1,16 @@
+/usr/bin/ld: /tmp/cc0.o: in function `main':
+link.c:(.text+0x5): undefined reference to `foo'
+collect2: error: ld returned 1 exit status
+/usr/bin/ld: /tmp/cc0.o: in function `main':
+link.c:(.text+0x10): undefined reference to `foo'
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
+cc1: fatal error: nope.c: No such file or directory
+compilation terminated.
+/usr/bin/ld: cannot find -lnosuchlib: No such file or directory
+collect2: error: ld returned 1 exit status
+mold: error: undefined symbol: foo
+>>> referenced by link.c
+>>>               /tmp/cc0.o:(main)
+collect2: error: ld returned 1 exit status
+<command-line>: fatal error: nope.h: No such file or directory
+compilation terminated.

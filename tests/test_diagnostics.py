@@ -310,3 +310,61 @@ class TestOcamlExcerpts:
             19,
             Severity.ERROR,
         )
+
+
+class TestUnlocated:
+    """Errors with no `file:line` (TASK-9, 18, 19, 20), captured from real runs."""
+
+    def test_tsc_program_wide_errors(self) -> None:
+        diags = parse_tsc(_fixture("tsc-global.txt"))
+        assert _rows(diags) == [
+            ("error", "/work/tsc/other/b.ts", None, None, "TS6059"),
+            ("error", None, None, None, "TS5058"),
+            ("error", "bad/tsconfig.json", 1, 30, "TS6046"),
+        ]
+
+    def test_cc_driver_and_linker(self) -> None:
+        diags = parse_gcc(_fixture("cc-driver-linker.txt"))
+        assert [(d.file, d.message) for d in diags] == [
+            ("link.c", "undefined reference to `foo'"),
+            (None, "ld returned 1 exit status"),
+            ("link.c", "undefined reference to `foo'"),
+            (None, "linker command failed with exit code 1 (use -v to see invocation)"),
+            (None, "nope.c: No such file or directory"),
+            (None, "cannot find -lnosuchlib: No such file or directory"),
+            (None, "ld returned 1 exit status"),
+            (None, "undefined symbol: foo"),
+            (None, "ld returned 1 exit status"),
+            (None, "nope.h: No such file or directory"),
+        ]
+        assert all(d.severity is Severity.ERROR for d in diags)
+
+    def test_cc_context_lines_are_not_diagnostics(self) -> None:
+        assert parse_gcc("/usr/bin/ld: /tmp/cc0.o: in function `main':\n") == ()
+        assert parse_gcc("compilation terminated.\n>>> referenced by link.c\n") == ()
+
+    def test_cc_warning_and_cross_prefix(self) -> None:
+        (d,) = parse_gcc("aarch64-linux-gnu-gcc-14: warning: x.o: linker input file unused\n")
+        assert (d.severity, d.file) == (Severity.WARNING, None)
+
+    def test_pytest_collection_and_usage_errors(self) -> None:
+        diags = parse_pytest(_fixture("pytest-collection.txt"))
+        assert [(d.file, d.code, d.message) for d in diags] == [
+            ("tests/test_coll.py", None, "error collecting module"),
+            (None, None, "file or directory not found: nope_dir"),
+        ]
+
+    def test_pytest_does_not_claim_pyrefly_heads(self) -> None:
+        assert parse_pytest("ERROR Could not find name `x` [unknown-name]\n") == ()
+
+    def test_pyright_and_pyrefly_missing_paths(self) -> None:
+        diags = parse_all(_fixture("python-path-errors.txt"))
+        assert [(d.tool, d.file) for d in diags] == [
+            ("pyright", "/work/nope.py"),
+            ("pyrefly", "/work/nope.py"),
+            ("pyrefly", "/work/empty"),
+        ]
+
+    def test_pyright_uri_is_unquoted(self) -> None:
+        (d,) = parse_pyright('File or directory "file:///a/b%20c.py" does not exist\n')
+        assert d.file == "/a/b c.py"

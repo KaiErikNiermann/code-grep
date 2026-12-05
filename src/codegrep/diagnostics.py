@@ -18,6 +18,7 @@ import re
 from collections.abc import Callable
 from itertools import pairwise
 from typing import Final
+from urllib.parse import unquote, urlparse
 
 from rich.text import Text
 
@@ -45,6 +46,25 @@ _SEV: Final[dict[str, Severity]] = {
 
 def _sev(word: str) -> Severity:
     return _SEV.get(word.strip().lower(), Severity.ERROR)
+
+
+def _unlocated(
+    tool: str, file: str | None, msg: str, severity: Severity = Severity.ERROR
+) -> Diagnostic:
+    """A diagnostic with no line: a tool's own failure, or one naming only a file.
+
+    These are what a parser that only knows `file:line:col` drops, so a build
+    that failed before reaching any source line reads as clean.
+    """
+    return Diagnostic(
+        tool=tool, severity=severity, file=file, line=None, column=None, code=None, message=msg
+    )
+
+
+def _uri_path(uri: str) -> str:
+    """`file:///a/b%20c.py` -> `/a/b c.py`; anything else unchanged."""
+    parsed = urlparse(uri)
+    return unquote(parsed.path) if parsed.scheme == "file" else uri
 
 
 # --- rustc / cargo -----------------------------------------------------------
@@ -220,19 +240,34 @@ _TSC: Final = re.compile(
 )
 
 
+# Program-wide errors carry no location at all (`error TS6059: File '/x/a.ts' is
+# not under 'rootDir'`, `error TS5058: The specified path does not exist`); the
+# file a message names, if any, is taken as its file.
+_TSC_GLOBAL: Final = re.compile(r"^(?P<sev>error|warning)\s+(?P<code>TS\d+):\s*(?P<msg>.*)$")
+_TSC_FILE_IN_MSG: Final = re.compile(r"^File '(?P<file>[^']+)'")
+
+
 def parse_tsc(text: str) -> tuple[Diagnostic, ...]:
-    return tuple(
-        Diagnostic(
-            tool="tsc",
-            severity=_sev(m.group("sev")),
-            file=m.group("file"),
-            line=int(m.group("l1") or m.group("l2")),
-            column=int(m.group("c1") or m.group("c2")),
-            code=m.group("code"),
-            message=m.group("msg").strip(),
-        )
-        for line in text.splitlines()
-        if (m := _TSC.match(line.strip())) is not None
+    return tuple(d for line in text.splitlines() if (d := _tsc_line(line.strip())) is not None)
+
+
+def _tsc_line(line: str) -> Diagnostic | None:
+    if (m := _TSC.match(line)) is not None:
+        file: str | None = m.group("file")
+        ln, col = int(m.group("l1") or m.group("l2")), int(m.group("c1") or m.group("c2"))
+    elif (m := _TSC_GLOBAL.match(line)) is not None:
+        named = _TSC_FILE_IN_MSG.match(m.group("msg"))
+        file, ln, col = (named.group("file") if named else None), None, None
+    else:
+        return None
+    return Diagnostic(
+        tool="tsc",
+        severity=_sev(m.group("sev")),
+        file=file,
+        line=ln,
+        column=col,
+        code=m.group("code"),
+        message=m.group("msg").strip(),
     )
 
 
@@ -243,9 +278,17 @@ _PYRIGHT: Final = re.compile(
 _PYRIGHT_RULE: Final = re.compile(r"\((report[A-Za-z]+)\)\s*$")
 
 
+# A path given on the command line that does not exist: pyright exits 4 and
+# reports nothing else.
+_PYRIGHT_MISSING: Final = re.compile(r'^File or directory "(?P<uri>[^"]+)" does not exist')
+
+
 def parse_pyright(text: str) -> tuple[Diagnostic, ...]:
     out: list[Diagnostic] = []
     for line in text.splitlines():
+        if (missing := _PYRIGHT_MISSING.match(line.strip())) is not None:
+            out.append(_unlocated("pyright", _uri_path(missing.group("uri")), line.strip()))
+            continue
         if (m := _PYRIGHT.match(line.strip())) is None:
             continue
         msg = m.group("msg").strip()
@@ -280,10 +323,20 @@ _PYREFLY_MIN: Final = re.compile(rf"^{_FILE}:(?P<line>\d+):(?P<col>\d+)(?:-\d+)?
 _PYREFLY_LOC_LOOKAHEAD: Final = 4
 
 
+# Paths given on the command line that name nothing to check; pyrefly exits 1.
+_PYREFLY_NO_INPUT: Final = re.compile(
+    r"^(?:Path `(?P<missing>[^`]+)` does not exist|No Python files matched pattern `(?P<empty>[^`]+)`)$"
+)
+
+
 def parse_pyrefly(text: str) -> tuple[Diagnostic, ...]:
     lines = text.splitlines()
     out: list[Diagnostic] = []
     for i, line in enumerate(lines):
+        if (bad := _PYREFLY_NO_INPUT.match(line.strip())) is not None:
+            path = bad.group("missing") or bad.group("empty")
+            out.append(_unlocated("pyrefly", path, line.strip()))
+            continue
         if (head := _PYREFLY_HEAD.match(line)) is None:
             continue
         loc: tuple[str | None, int | None, int | None] = (None, None, None)
@@ -388,9 +441,32 @@ _GCC: Final = re.compile(
 )
 
 
+# The driver, `cc1`, `collect2` and the linker report without a source position:
+# `cc1: fatal error: a.c: No such file or directory`, `gcc: fatal error: no input
+# files`, `<command-line>: fatal error: x.h: ...`, `mold: error: undefined symbol:
+# foo`, `/usr/bin/ld: cannot find -lfoo`. A cross prefix (`aarch64-linux-gnu-`)
+# and a version suffix (`gcc-14`, `clang-19`) are allowed.
+_CC_PROGRAM: Final = (
+    r"(?:\S*/)?(?:[\w.]+-)*?"
+    r"(?P<prog>cc1(?:plus|obj)?|gcc|g\+\+|cc|c\+\+|clang(?:\+\+)?|collect2|ld(?:\.\w+)?|lld|mold)"
+    r"(?:-[\d.]+)?(?:\.exe)?"
+)
+_CC_TOOL: Final = re.compile(
+    rf"^(?:{_CC_PROGRAM}|<command-line>): "
+    r"(?:(?P<sev>fatal error|error|warning|note): )?(?P<msg>.*)$"
+)
+_CC_LINKERS: Final = frozenset({"ld", "lld", "mold", "collect2"})
+# GNU ld's `a.c:(.text+0x5): undefined reference to `foo'`: the file but no line.
+_CC_LINK_REF: Final = re.compile(rf"^{_FILE}:\(\.[\w.$]*\+0x[0-9a-fA-F]+\): (?P<msg>.*)$")
+
+
 def parse_gcc(text: str) -> tuple[Diagnostic, ...]:
-    return tuple(
-        Diagnostic(
+    return tuple(d for line in text.splitlines() if (d := _gcc_line(line.strip())) is not None)
+
+
+def _gcc_line(line: str) -> Diagnostic | None:
+    if (m := _GCC.match(line)) is not None:
+        return Diagnostic(
             tool="cc",
             severity=_sev(m.group("sev").split()[-1]),
             file=m.group("file"),
@@ -399,9 +475,18 @@ def parse_gcc(text: str) -> tuple[Diagnostic, ...]:
             code=None,
             message=m.group("msg").strip(),
         )
-        for line in text.splitlines()
-        if (m := _GCC.match(line.strip())) is not None
-    )
+    if (m := _CC_LINK_REF.match(line)) is not None:
+        return _unlocated("cc", m.group("file"), m.group("msg").strip())
+    if (m := _CC_TOOL.match(line)) is None:
+        return None
+    msg = m.group("msg").strip()
+    if m.group("sev") is not None:
+        return _unlocated("cc", None, msg, _sev(m.group("sev").split()[-1]))
+    # A linker line with no severity word is an error (`cannot find -lfoo`),
+    # except the `x.o: in function `main':` header that introduces the next one.
+    if (m.group("prog") or "").split(".")[0] in _CC_LINKERS and msg and not msg.endswith(":"):
+        return _unlocated("cc", None, msg)
+    return None
 
 
 # --- OCaml / dune ------------------------------------------------------------
@@ -469,24 +554,39 @@ def _indented_after(lines: list[str], head: int) -> list[str]:
 
 
 # --- pytest ------------------------------------------------------------------
+# `FAILED tests/test_x.py::test_y - msg`, and for a module that failed to
+# collect (an import error) `ERROR tests/test_x.py`, with no `::test`. Without
+# the `::` the path must end in `.py`, so pyrefly's `ERROR message [kind]` is
+# not taken for one.
 _PYTEST_FAILED: Final = re.compile(
-    r"^(?P<sev>FAILED|ERROR)\s+(?P<file>\S(?:[^:]|:(?!:))*?)::(?P<test>\S+)(?:\s+-\s+(?P<msg>.*))?$"
+    r"^(?P<sev>FAILED|ERROR)\s+(?P<file>\S(?:[^:]|:(?!:))*?)(?:::(?P<test>\S+)|(?<=\.py))"
+    r"(?:\s+-\s+(?P<msg>.*))?$"
 )
+# pytest's usage errors, which stop the run before any test: `ERROR: file or
+# directory not found: x` (exit 4), and argparse's `pytest: error: ...`. pip
+# also starts its errors with `ERROR: `; they are errors there as well.
+_PYTEST_USAGE: Final = re.compile(r"^(?:ERROR|pytest: error): (?P<msg>.+)$")
 
 
 def parse_pytest(text: str) -> tuple[Diagnostic, ...]:
-    return tuple(
-        Diagnostic(
-            tool="pytest",
-            severity=Severity.ERROR,
-            file=m.group("file"),
-            line=None,
-            column=None,
-            code=m.group("test"),
-            message=(m.group("msg") or "failed").strip(),
-        )
-        for line in text.splitlines()
-        if (m := _PYTEST_FAILED.match(line.strip())) is not None
+    return tuple(d for line in text.splitlines() if (d := _pytest_line(line.strip())) is not None)
+
+
+def _pytest_line(line: str) -> Diagnostic | None:
+    if (m := _PYTEST_USAGE.match(line)) is not None:
+        return _unlocated("pytest", None, m.group("msg").strip())
+    if (m := _PYTEST_FAILED.match(line)) is None:
+        return None
+    test = m.group("test")
+    default = "failed" if test is not None else "error collecting module"
+    return Diagnostic(
+        tool="pytest",
+        severity=Severity.ERROR,
+        file=m.group("file"),
+        line=None,
+        column=None,
+        code=test,
+        message=(m.group("msg") or default).strip(),
     )
 
 

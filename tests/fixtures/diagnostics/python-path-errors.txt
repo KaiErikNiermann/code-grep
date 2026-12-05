@@ -1,0 +1,4 @@
+File or directory "file:///work/nope.py" does not exist
+
+Path `/work/nope.py` does not exist
+No Python files matched pattern `/work/empty`
