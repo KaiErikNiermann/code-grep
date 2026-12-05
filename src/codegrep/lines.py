@@ -23,6 +23,14 @@ def split_lines(source: bytes) -> tuple[str, ...]:
     return tuple(r.decode("utf-8", errors="replace").removesuffix("\r") for r in raw)
 
 
+def split_keeping_ends(text: str) -> list[str]:
+    """`text` split after each `\n`, every line keeping its ending, as
+    `str.splitlines(keepends=True)` would without its extra line breaks."""
+    parts = text.split("\n")
+    out = [part + "\n" for part in parts[:-1]]
+    return [*out, parts[-1]] if parts[-1] else out
+
+
 def read_lines(path: str | Path) -> tuple[str, ...]:
     """The lines of the file at `path`, as `split_lines` splits them."""
     return split_lines(Path(path).read_bytes())

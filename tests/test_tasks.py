@@ -358,3 +358,50 @@ def test_task7_a_parenthesised_function_name_is_a_function(
     assert ("cb", "field") in got
     assert ("top", "function") in got
     assert not any(name.startswith("(") for name, _ in got)
+
+
+# --- TASK-17. An `#if` group inside a function body swallowed the functions after it --
+
+IFDEF_IN_BODY = Path(__file__).parent / "fixtures" / "c_family" / "ifdef_in_body.c"
+
+
+def test_task17_functions_after_in_body_conditionals_are_outlined(has_ast_grep: bool) -> None:
+    # `interrupt` has two `#ifdef` branches that each open `if (...) {`; read
+    # with both branches kept it has one brace too many and was not listed.
+    _need(has_ast_grep, "ast-grep")
+    outline = astgrep.outline_of(str(IFDEF_IN_BODY))
+    assert outline is not None
+    assert [(s.name, s.span.start, s.span.end) for s in outline.symbols] == [
+        ("pick", 1, 33),
+        ("interrupt", 35, 46),
+        ("after", 48, 55),
+    ]
+    excerpt = resolve(parse_target(f"{IFDEF_IN_BODY}@interrupt"))
+    assert (excerpt.span.start, excerpt.span.end) == (35, 46)
+
+
+def test_task17_rewrite_keeps_the_first_branch_and_every_column() -> None:
+    src = IFDEF_IN_BODY.read_text()
+    out = astgrep._without_inner_conditionals(src)  # pyright: ignore[reportPrivateUsage]
+    assert [len(line) for line in out.splitlines()] == [len(line) for line in src.splitlines()]
+    assert "  if (sigaction (flag) < 0) {" in out
+    assert "siginterrupt" not in out
+    assert '"  b - the b one\\n"' in out
+    assert "disabled" not in out
+    assert "#" not in out.split("after (void)")[0]
+    # `#if 0` is left as it is.
+    assert "#if 0\n  never ();\n#endif" in out
+
+
+def test_task17_file_scope_conditionals_are_left_alone() -> None:
+    src = (
+        "#ifdef A\n#  define X \\\n    1\n#else\nint y;\n#endif\n"
+        "struct s {\n#ifdef B\n  int b;\n#endif\n  int c;\n#ifdef C\n  int d;\n#endif\n};\n"
+    )
+    out = astgrep._without_inner_conditionals(src)  # pyright: ignore[reportPrivateUsage]
+    # The file-scope group, whose `#define` continues on an indented line, is
+    # left; so is `#ifdef C`, whose `#endif` is followed by `};` at column 1.
+    # `#ifdef B` is inside braces with indented code after each directive.
+    assert out.startswith("#ifdef A\n#  define X \\\n    1\n#else\nint y;\n#endif\n")
+    assert "#ifdef B" not in out
+    assert "#ifdef C\n  int d;\n#endif\n};" in out

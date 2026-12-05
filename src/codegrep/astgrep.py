@@ -17,7 +17,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple, Protocol
@@ -25,7 +25,7 @@ from typing import Final, NamedTuple, Protocol
 from codegrep import cdecl, css, gdscript, jsonio, ocaml, order, plugins, ripgrep, svelte
 from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
-from codegrep.lines import cached_lines
+from codegrep.lines import cached_lines, split_keeping_ends
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
 from codegrep.tool_exit import check_exit
@@ -249,6 +249,20 @@ _STATIC_MACRO_DECLARATION: Final = re.compile(
     r"(?=[A-Z][A-Z0-9]*_[A-Za-z0-9_]*[ \t]*\([^;\n]*\)[ \t]*;)",
     re.MULTILINE,
 )
+# A preprocessor conditional is a statement or a declaration to tree-sitter-c,
+# so one between the branches of an `if`/`else if` chain or inside a call's
+# arguments is an `ERROR`; in gtk's `gskrenderer.c` two such groups in one
+# function swallowed it and the 150 lines after it (TASK-17). In a group inside
+# a function body, where the code after each of its directives is indented, the
+# directives and every branch but the first are blanked, as if the first
+# condition held: keeping every branch instead gave CPython's `signalmodule.c`
+# two `if (...) {` lines for one body. It is one more parse `_best_parse`
+# chooses from, never the only one. `#if 0` groups are left.
+_CONDITIONAL_LINE: Final = re.compile(
+    r"^[ \t]*#[ \t]*(?P<kw>if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b"
+)
+_IF_ZERO: Final = re.compile(r"^[ \t]*#[ \t]*if[ \t]+0\b")
+_DIRECTIVE: Final = re.compile(r"^[ \t]*#")
 
 # ast-grep's outline `language` value -> its `--lang` name, for the C family.
 _C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
@@ -763,12 +777,13 @@ def _bare_let(item: JsonObject, source: bytes) -> tuple[int, int] | None:
 
 class _Rewrite(NamedTuple):
     """Source to re-parse a file from: its `--lang`, its text, and the same rewrite
-    without region macros replaced, when that differs. The flags are those of
-    `plugins.SourceRewrite`."""
+    without region macros replaced and with its in-body conditionals blanked, when
+    those differ. The flags are those of `plugins.SourceRewrite`."""
 
     lang: str
     text: str
     without_regions: str | None = None
+    without_conditionals: str | None = None
     all_top_level: bool = False
     signatures_from_source: bool = False
 
@@ -784,15 +799,19 @@ def _best_parse(
     whose `#if`/`#else` branches already fight into a worse one (an `ERROR` over
     the whole file), and error recovery loses whole subtrees, so among parses in
     the rewrite's language (the file as it was, the rewrite without its region
-    macros replaced) the one that lists the most is kept, the rewrite on a tie.
+    macros replaced, the rewrite with its in-body conditionals blanked) the one
+    that lists the most is kept, the rewrite on a tie.
     """
     # Every top-level name, when the rewritten language keeps only exports.
     mode = ["--items", "structure"] if items_mode and rewrite.all_top_level else items_mode
     parse = functools.partial(_reparse, items_mode=mode, language=raw[0])
     language, items = parse((rewrite.lang, rewrite.text))
     others = [raw]
-    if rewrite.without_regions is not None:
-        others.append(parse((rewrite.lang, rewrite.without_regions)))
+    others.extend(
+        parse((rewrite.lang, alt))
+        for alt in (rewrite.without_regions, rewrite.without_conditionals)
+        if alt is not None
+    )
     best = max(
         (o for o in others if o[0] == language), key=lambda o: _item_count(o[1]), default=None
     )
@@ -847,12 +866,121 @@ def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> _Rewr
 def _c_rewrite(path: str, source: str, c_lang: str, *, explicit_lang: bool) -> _Rewrite | None:
     as_cpp = c_lang == "c" and not explicit_lang and _is_cpp_header(path, source)
     expanded = _without_statement_macros(source)
-    if not as_cpp and expanded == source:
+    unconditional = _if_changed(_without_inner_conditionals(expanded), expanded)
+    if not as_cpp and expanded == source and unconditional is None:
         return None
     plain = _without_statement_macros(source, regions=False)
     # The file as ast-grep read it is the same parse, when no language changes.
     redundant = plain == expanded or (plain == source and not as_cpp)
-    return _Rewrite("cpp" if as_cpp else c_lang, expanded, None if redundant else plain)
+    return _Rewrite(
+        "cpp" if as_cpp else c_lang, expanded, None if redundant else plain, unconditional
+    )
+
+
+def _if_changed(text: str, original: str) -> str | None:
+    return None if text == original else text
+
+
+def _without_inner_conditionals(source: str) -> str:
+    """`source` with each conditional group inside a function body reduced to its
+    first branch, the rest blanked to its width, continuation lines included."""
+    lines = split_keeping_ends(source)
+    blank = {
+        i
+        for group in _conditional_groups(lines)
+        if group.depth > 0 and all(_indented_after(lines, end) for _, end in group.directives)
+        # The opening directive, then everything from the first `#elif`/`#else`
+        # through `#endif`: the first branch is kept, as if its condition held.
+        for start, end in (group.directives[0], (group.directives[1][0], group.directives[-1][1]))
+        for i in range(start, end + 1)
+    }
+    if not blank:
+        return source
+    return "".join(
+        re.sub(r"[^\r\n]", " ", line) if i in blank else line for i, line in enumerate(lines)
+    )
+
+
+@dataclass
+class _Conditional:
+    """One `#if`...`#endif` group: its directives' `(first, last)` line indexes (a
+    directive continued with a backslash spans several), the brace depth at its
+    opening, and whether the lines being read are in a branch after the first."""
+
+    directives: list[tuple[int, int]]
+    depth: int
+    skipping: bool = False
+
+
+def _conditional_groups(lines: list[str]) -> list[_Conditional]:
+    """Every complete conditional group but `#if 0`, with its brace depth.
+
+    Braces are counted in code only (comments, strings and directives blanked)
+    and in the first branch of each group, the one the rewrite keeps, so two
+    branches that each open `if (...) {` do not leave every later depth one off.
+    """
+    code = _C_NOT_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), "".join(lines))
+    code_lines = split_keeping_ends(code)
+    groups: list[_Conditional] = []
+    stack: list[_Conditional] = []
+    depth, i = 0, 0
+    while i < len(lines):
+        if not _DIRECTIVE.match(code_lines[i]):
+            if not any(g.skipping for g in stack):
+                depth += code_lines[i].count("{") - code_lines[i].count("}")
+            i += 1
+            continue
+        end = _directive_end(lines, i)
+        if (m := _CONDITIONAL_LINE.match(code_lines[i])) is not None:
+            _read_directive(m["kw"], _Conditional([(i, end)], depth), stack, groups, lines)
+        i = end + 1
+    return groups
+
+
+def _read_directive(
+    kw: str,
+    opened: _Conditional,
+    stack: list[_Conditional],
+    groups: list[_Conditional],
+    lines: list[str],
+) -> None:
+    """Push, extend or close the group on `stack` that the directive `kw` belongs to."""
+    if kw.startswith("if"):
+        opened.skipping = _IF_ZERO.match(lines[opened.directives[0][0]]) is not None
+        stack.append(opened)
+        return
+    if not stack:
+        return
+    group = stack[-1]
+    group.directives.append(opened.directives[0])
+    group.skipping = True
+    if kw == "endif":
+        stack.pop()
+        if not _IF_ZERO.match(lines[group.directives[0][0]]):
+            groups.append(group)
+
+
+def _directive_end(lines: list[str], start: int) -> int:
+    """The last line of the directive on line `start`, after its continuations."""
+    end = start
+    while lines[end].rstrip("\r\n").endswith("\\") and end + 1 < len(lines):
+        end += 1
+    return end
+
+
+def _indented_after(lines: list[str], end: int) -> bool:
+    """Whether the first code line after line `end` (blank lines and directives,
+    with their continuation lines, skipped) is indented, as a body's statements are."""
+    i = end + 1
+    while i < len(lines):
+        line = lines[i]
+        if _DIRECTIVE.match(line):
+            i = _directive_end(lines, i) + 1
+            continue
+        if line.strip():
+            return line[0] in " \t"
+        i += 1
+    return False
 
 
 def _is_cpp_header(path: str, source: str) -> bool:
