@@ -2,6 +2,8 @@
 
 Structure-aware code reading. A thin, tested wrapper over `ast-grep` and `ripgrep`.
 
+Documentation: https://kaierikniermann.github.io/code-grep/
+
 ## Install
 
 Requires Python 3.13 or later, and on PATH `ast-grep` (0.51 or later for compix) and `ripgrep`. A C compiler (`cc`, `gcc` or `clang`) is optional: it is needed only to read compix files.
