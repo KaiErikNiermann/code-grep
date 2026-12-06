@@ -10,7 +10,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13,<4.0"
 dependencies = [
-    "typer>=0.27.1",
+    "typer>=0.29.3",
     "rich (>=14.0.0)",
     # 0.26.0 frees a Point while it is still read, which segfaults on real files
     # (py-tree-sitter #472, #505; fixed on master, unreleased as of 2026-11-03).
@@ -28,12 +28,12 @@ cg = "codegrep.cli:run"
 packages = [{include = "codegrep", from = "src"}]
 
 [tool.poetry.group.dev.dependencies]
-pytest = "^9.1.1"
-ruff = "^0.16.1"
-pyright = "^1.1.411"
+pytest = "^9.2.0"
+ruff = "^0.17.6"
+pyright = "^1.1.414"
 radon = "^6.0.1"
 xenon = "^0.9.3"
-pyrefly = "1.5.0"
+pyrefly = "1.5.2"
 semgrep = "^1.188.0"
 
 [tool.poetry.group.docs.dependencies]
