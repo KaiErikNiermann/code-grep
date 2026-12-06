@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # 0.26.0 frees a Point while it is still read and segfaults on real files
+      # (py-tree-sitter #472, #505). Drop once a fixed release is out.
+      - dependency-name: tree-sitter
+        versions: [">=0.26"]
+
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
