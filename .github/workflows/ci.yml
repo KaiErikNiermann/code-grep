@@ -1,0 +1,82 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            code:
+              - 'src/**'
+              - 'tests/**'
+              - 'scripts/**'
+              - 'docs/conf.py'
+              - 'docs/_ext/**'
+              - '.semgrep/**'
+              - 'pyproject.toml'
+              - 'poetry.lock'
+              - 'Justfile'
+              - '.jscpd.json'
+              - '.github/actions/**'
+              - '.github/workflows/ci.yml'
+
+  # Seconds once installed, so it runs on every change.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - run: just lint fmt-check lock-check
+
+  analysis:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Install jscpd
+        run: npm install -g jscpd@5.3.2
+      - run: just types complexity test-semgrep-rules semgrep dupes
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+        with:
+          python-version: ${{ matrix.python-version }}
+          install-args: ""
+      - name: Install ripgrep and ast-grep
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ripgrep
+          pipx install ast-grep-cli==0.51.0
+      - run: just test

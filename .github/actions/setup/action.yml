@@ -1,0 +1,26 @@
+name: setup
+description: Python, Poetry, just and the project's Poetry groups
+
+inputs:
+  python-version:
+    description: Python version to install
+    default: "3.13"
+  install-args:
+    description: Arguments to `poetry install`
+    default: "--with docs"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: ${{ inputs.python-version }}
+    - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+    - name: Install Poetry
+      shell: bash
+      run: pipx install poetry
+    - name: Install the project
+      shell: bash
+      run: |
+        poetry env use "$(command -v python)"
+        poetry install ${{ inputs.install-args }}
