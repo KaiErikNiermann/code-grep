@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 
 from codegrep import astgrep, cachefile, cdecl, lines, plugins, ripgrep, search
 from codegrep.cli import run
@@ -317,7 +319,10 @@ class TestIssue4FindFlags:
     ) -> None:
         code, _, err = _cg(["find", "x", str(tmp_path), *args], monkeypatch, capsys)
         assert code == 2
-        assert "range" in err
+        # Typer's wording for the bound moved from click's "not in the range" to
+        # "greater than or equal to" (0.29); the error box may wrap it.
+        text = " ".join(Text.from_ansi(err).plain.replace("│", " ").split())
+        assert re.search(r"range|greater than or equal to", text), text
 
     def test_context_does_not_leak_across_files(self, tmp_path: Path, has_rg: bool) -> None:
         _need(has_rg, "rg")
