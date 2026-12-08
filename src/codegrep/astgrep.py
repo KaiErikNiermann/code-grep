@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from itertools import chain
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 from codegrep import cdecl, css, gdscript, jsonio, ocaml, order, plugins, ripgrep, svelte
-from codegrep.cachefile import cached_text
+from codegrep.cachefile import cache_dir, cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.lines import cached_lines, split_keeping_ends
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
@@ -1434,25 +1435,65 @@ def _readable_files(dirs: tuple[str, ...], globs: tuple[str, ...]) -> tuple[str,
     return files
 
 
+class _Match(NamedTuple):
+    """One ast-grep match: its file, 0-based start row and column, and its text."""
+
+    file: str
+    row: int
+    column: int
+    text: str
+
+
+def _matches(stdout: str) -> Iterator[_Match]:
+    for raw_line in stdout.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        try:
+            m = jsonio.obj(jsonio.loads(stripped))
+        except ValueError:
+            continue
+        start = jsonio.get_obj(jsonio.get_obj(m, "range"), "start")
+        yield _Match(
+            jsonio.get_str(m, "file"),
+            jsonio.get_int(start, "line"),
+            jsonio.get_int(start, "column"),
+            jsonio.get_str(m, "lines") or jsonio.get_str(m, "text"),
+        )
+
+
+def _first_line(text: str) -> str:
+    # A structural match can span many lines. Only its first line is shown:
+    # the location plus the enclosing symbol already identify it, and
+    # `cg show file:line` prints the full node when the body is wanted.
+    first, _, rest = text.partition("\n")
+    return _shown(first, more=bool(rest.strip()))
+
+
+def _shown(first: str, *, more: bool) -> str:
+    return first.rstrip() + (" ..." if more else "")
+
+
+def _search_args(pattern: str, lang: str, paths: Iterable[str]) -> list[str]:
+    return [
+        "run", "--pattern", pattern, "--lang", lang, "--json=stream", "--color", "never",
+        "--", *paths,
+    ]  # fmt: skip
+
+
 def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...]:
     """Run a structural `ast-grep` pattern and return its matches."""
     check_paths(paths)
     _check_language(lang)
-    proc = _run_proc(
-        [
-            "run",
-            "--pattern",
-            pattern,
-            "--lang",
-            lang,
-            "--json=stream",
-            "--color",
-            "never",
-            "--",
-            *paths,
+    if splitter := plugins.search_splitter(lang):
+        stderr, hits = _search_staged(pattern, paths, lang, splitter)
+    else:
+        proc = _run_proc(_search_args(pattern, lang, paths))
+        stderr = proc.stderr
+        hits = [
+            Hit(m.file, m.row + 1, m.column + 1, _first_line(m.text)) for m in _matches(proc.stdout)
         ]
-    )
-    if _PATTERN_ERROR_NODE in proc.stderr:
+    if _PATTERN_ERROR_NODE in stderr:
         log.warning(
             "the pattern does not parse as %s (ast-grep found an ERROR node in it), so it may "
             "match nothing or the wrong code: write it as a complete %s expression or statement, "
@@ -1461,28 +1502,51 @@ def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...
             lang,
         )
     _warn_unreadable(paths, lang)
-    hits: list[Hit] = []
-    for raw_line in proc.stdout.splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            continue
-        try:
-            m = jsonio.obj(jsonio.loads(stripped))
-        except ValueError:
-            continue
-        rng = jsonio.get_obj(m, "range")
-        start = jsonio.get_obj(rng, "start")
-        # A structural match can span many lines. Only its first line is shown:
-        # the location plus the enclosing symbol already identify it, and
-        # `cg show file:line` prints the full node when the body is wanted.
-        raw_text = jsonio.get_str(m, "lines") or jsonio.get_str(m, "text")
-        first, _, rest = raw_text.partition("\n")
-        hits.append(
-            Hit(
-                file=jsonio.get_str(m, "file"),
-                line=jsonio.get_int(start, "line") + 1,
-                column=jsonio.get_int(start, "column") + 1,
-                text=first.rstrip() + (" ..." if rest.strip() else ""),
-            )
-        )
     return order.hits(hits, paths)
+
+
+def _search_staged(
+    pattern: str, paths: tuple[str, ...], lang: str, splitter: plugins.PartSplitter
+) -> tuple[str, list[Hit]]:
+    """Search what `splitter` stages in place of each `lang` file, with hits mapped back.
+
+    The parts go to a temporary directory in cg's cache, one file each, and
+    ast-grep searches them in one run. A hit's row is moved by its part's first
+    row, its column is kept, and its text is read from the original file.
+    """
+    files = (
+        *(p for p in paths if Path(p).is_file()),
+        *_readable_files(tuple(p for p in paths if Path(p).is_dir()), extension_globs()[lang]),
+    )
+    cache_dir().mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache_dir(), prefix="ast-") as tmp:
+        origin = _stage(files, Path(tmp), splitter)
+        if not origin:
+            return "", []
+        proc = _run_proc(_search_args(pattern, lang, (tmp,)))
+        return proc.stderr, [_unstaged(m, *origin[m.file]) for m in _matches(proc.stdout)]
+
+
+def _stage(
+    files: Iterable[str], tmp: Path, splitter: plugins.PartSplitter
+) -> dict[str, tuple[str, int]]:
+    """Write each file's parts into `tmp`; map each staged path to (file, first row)."""
+    origin: dict[str, tuple[str, int]] = {}
+    for file in files:
+        source = Path(file).read_bytes()
+        for part in splitter(source) or (plugins.SearchPart(source, 0),):
+            staged = tmp / f"{len(origin)}{Path(file).suffix}"
+            staged.write_bytes(part.text)
+            origin[str(staged)] = (file, part.first_row)
+    return origin
+
+
+def _unstaged(m: _Match, file: str, first_row: int) -> Hit:
+    line = first_row + m.row + 1
+    # A staged part can differ from the file (a plugin may blank words its
+    # grammar does not know), so the line is shown as the file has it.
+    original = cached_lines(file)
+    first = original[line - 1] if line <= len(original) else ""
+    return Hit(
+        file, line, m.column + 1, _shown(first, more=bool(m.text.partition("\n")[2].strip()))
+    )

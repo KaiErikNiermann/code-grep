@@ -11,7 +11,8 @@ from codegrep import astgrep
 from codegrep.cli import app
 from codegrep.models import Outline, Symbol
 from codegrep.plugins import lean
-from codegrep.plugins.lean.commands import Command, comment_depth_after, ranges, split
+from codegrep.plugins.lean import staging
+from codegrep.plugins.lean.commands import comment_depth_after, ranges, split
 
 SAMPLE = Path(__file__).parent / "fixtures" / "lean" / "Sample.lean"
 runner = CliRunner()
@@ -124,7 +125,7 @@ class TestSplit:
     def test_a_command_with_nothing_to_parse_has_no_ranges(self) -> None:
         src = b"@[simp]"
         (command,) = split(src)
-        assert ranges(Command(command.start, command.end, command.hidden)) == []
+        assert ranges(command) == []
 
 
 class TestOutline:
@@ -241,3 +242,38 @@ class TestCommands:
 
     def test_find_lang_lean_globs_lean_files(self) -> None:
         assert astgrep.extension_globs()["lean"] == ("*.lean",)
+
+    def test_ast_matches_by_shape_after_a_command_that_does_not_parse(
+        self, has_lean: bool, has_ast_grep: bool
+    ) -> None:
+        _need_lean(has_lean)
+        if not has_ast_grep:
+            pytest.skip("ast-grep not installed")
+        hits = astgrep.search("def $NAME : Nat := $V", (str(SAMPLE),), lang="lean")
+        assert [(h.line, h.text) for h in hits] == [(42, "def withDocAttribute : Nat := 1")]
+
+    def test_ast_hits_keep_their_columns_and_show_the_line_as_written(
+        self, has_lean: bool, has_ast_grep: bool
+    ) -> None:
+        _need_lean(has_lean)
+        if not has_ast_grep:
+            pytest.skip("ast-grep not installed")
+        hits = astgrep.search("theorem $N : $T := $P", (str(SAMPLE.parent),), lang="lean")
+        assert [(h.file, h.line, h.column, h.text) for h in hits] == [
+            (str(SAMPLE), 38, 8, "public theorem origin_x : Point.origin.x = 0 := rfl")
+        ]
+
+
+class TestStaging:
+    def test_a_failing_command_is_blanked_and_staged_on_its_own(self, has_lean: bool) -> None:
+        _need_lean(has_lean)
+        src = b"def a := 1\nstructure S where\n  [k : Foo]\ndef b := 2\n"
+        main, *rest = staging.parts(src, lean.GRAMMAR.language)
+        assert main.first_row == 0
+        assert main.text == b"def a := 1\n" + b" " * 17 + b"\n" + b" " * 11 + b"\ndef b := 2\n"
+        assert [(p.first_row, p.text) for p in rest] == [(1, b"structure S where\n  [k : Foo]\n")]
+
+    def test_public_and_meta_are_blanked_in_place(self, has_lean: bool) -> None:
+        _need_lean(has_lean)
+        (main,) = staging.parts(b"public meta def a := 1\n", lean.GRAMMAR.language)
+        assert main.text == b" " * 12 + b"def a := 1\n"

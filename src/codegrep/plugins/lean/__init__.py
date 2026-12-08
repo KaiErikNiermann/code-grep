@@ -2,10 +2,10 @@
 
 ast-grep ships no Lean grammar, so cg carries the generated parser of
 tree-sitter-lean4 (`grammar/`, see its PROVENANCE.md) and builds it on first
-use. ast-grep loads the library as a custom language, for `cg ast`, `run` and
-`scan`. Outlines do not go through ast-grep: a Lean file is parsed one command
-at a time (see `commands`), which ast-grep cannot do, so `reader` outlines it
-with py-tree-sitter from the same library.
+use. ast-grep loads the library as a custom language, for `cg ast`. A Lean file
+is best parsed one command at a time (see `commands`), which ast-grep cannot
+do, so `reader` outlines it with py-tree-sitter from the same library, and
+`cg ast` searches the pieces `staging` cuts it into.
 """
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ from types import MappingProxyType
 from typing import ClassVar, Final, override
 
 from codegrep.models import Outline
-from codegrep.plugins import CustomLanguage, LanguagePlugin, Outliner
+from codegrep.plugins import CustomLanguage, LanguagePlugin, Outliner, SearchPart
 from codegrep.plugins.grammar import VendoredGrammar
-from codegrep.plugins.lean import reader
+from codegrep.plugins.lean import reader, staging
 
 LANG: Final = "lean"
 EXTENSIONS: Final = frozenset({".lean"})
@@ -52,6 +52,10 @@ class _Lean(LanguagePlugin):
     @override
     def outliner(self) -> Outliner:
         return outline
+
+    @override
+    def search_parts(self, source: bytes) -> tuple[SearchPart, ...]:
+        return staging.parts(source, GRAMMAR.language)
 
 
 PLUGIN: Final = _Lean()

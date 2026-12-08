@@ -138,6 +138,14 @@ class Point(NamedTuple):
     column: int
 
 
+class Hidden(NamedTuple):
+    """A span the grammar is not shown: an attribute list, or a `public`/`meta` modifier."""
+
+    start: Point
+    end: Point
+    attribute: bool
+
+
 class Command(NamedTuple):
     """One command, from `start` up to (not including) `end`, less the `hidden` spans.
 
@@ -146,7 +154,7 @@ class Command(NamedTuple):
 
     start: Point
     end: Point
-    hidden: tuple[tuple[Point, Point], ...] = ()
+    hidden: tuple[Hidden, ...] = ()
     head: Point | None = None
 
 
@@ -286,9 +294,9 @@ def _string_end(text: bytes, i: int) -> tuple[int, bool]:
     return len(text), False
 
 
-def _hidden_spans(source: bytes, start: int, end: int) -> list[tuple[int, int]]:
+def _hidden_spans(source: bytes, start: int, end: int) -> list[tuple[int, int, bool]]:
     """Attribute lists and `public`/`meta` before the declaration keyword in `[start, end)`."""
-    hidden: list[tuple[int, int]] = []
+    hidden: list[tuple[int, int, bool]] = []
     i = start
     while i < end:
         word = _WORD.match(source, i, end)
@@ -299,12 +307,12 @@ def _hidden_spans(source: bytes, start: int, end: int) -> list[tuple[int, int]]:
             i = _comment_end(source, i, end)
         elif source.startswith(b"@[", i):
             scan = _scan(source[:end], start=i + 1, until_closed=True)
-            hidden.append((i, scan.end))
+            hidden.append((i, scan.end, True))
             i = scan.end
         elif word and word[0] in _KEPT_MODIFIERS:
             i = word.end()
         elif word and word[0] in _HIDDEN_MODIFIERS:
-            hidden.append((i, word.end()))
+            hidden.append((i, word.end(), False))
             i = word.end()
         else:
             break
@@ -355,7 +363,10 @@ def split(source: bytes) -> tuple[Command, ...]:
         Command(
             points.at(a),
             points.at(b),
-            tuple((points.at(h0), points.at(h1)) for h0, h1 in _hidden_spans(source, a, b)),
+            tuple(
+                Hidden(points.at(h0), points.at(h1), attribute)
+                for h0, h1, attribute in _hidden_spans(source, a, b)
+            ),
             points.at(_head(source, a, b)),
         )
         for a, b in zip(starts, [*starts[1:], len(source)], strict=True)
@@ -378,7 +389,7 @@ def ranges(command: Command) -> list[tuple[Point, Point]]:
     """The spans of `command` to parse: all of it but its hidden spans."""
     out: list[tuple[Point, Point]] = []
     start = command.start
-    for hide_start, hide_end in command.hidden:
+    for hide_start, hide_end, _ in command.hidden:
         if hide_start.byte > start.byte:
             out.append((start, hide_start))
         start = hide_end

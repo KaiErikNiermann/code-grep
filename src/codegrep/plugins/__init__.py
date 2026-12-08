@@ -12,7 +12,10 @@ or more of these ways:
 - `outline_rules`: extra `--outline-rules` files;
 - `outliner`: an outline function of the plugin's own, for a language whose
   files it reads itself (with py-tree-sitter, say) rather than through
-  ast-grep's outline (Lean).
+  ast-grep's outline (Lean);
+- `search_parts`: the pieces of a file `cg ast` should give ast-grep in place
+  of the file, for a language whose files ast-grep misparses when it reads them
+  whole (Lean).
 
 The core (`astgrep`, `search`, `render`) asks this module, never a plugin by
 name. Built-in plugins are listed in `_BUILTIN`; other packages add theirs
@@ -75,6 +78,17 @@ class OwnReader(NamedTuple):
         )
 
 
+class SearchPart(NamedTuple):
+    """Text ast-grep searches in place of part of a file.
+
+    Its first line is the file's row `first_row` (0-indexed), and every line keeps
+    its columns, so a match maps back by adding `first_row` to its row.
+    """
+
+    text: bytes
+    first_row: int
+
+
 class SourceRewrite(NamedTuple):
     """How to re-read a file a plugin rewrites."""
 
@@ -111,6 +125,12 @@ class LanguagePlugin:
 
     def outliner(self) -> Outliner | None:
         """The plugin's own outline function for its files; only asked when available."""
+        return None
+
+    def search_parts(self, source: bytes) -> tuple[SearchPart, ...] | None:
+        """What `cg ast` searches instead of `source`, or None to search the file itself;
+        only asked when available."""
+        del source
         return None
 
     def rewrite(self, path: str, ast_grep_language: str, source: str) -> SourceRewrite | None:
@@ -193,6 +213,19 @@ def own_readers() -> tuple[OwnReader, ...]:
         if (outline := p.outliner()) is not None
         for lang in dict.fromkeys(p.extensions.values())
     )
+
+
+type PartSplitter = Callable[[bytes], tuple[SearchPart, ...] | None]
+
+
+def search_splitter(lang: str) -> PartSplitter | None:
+    """The function that splits a `lang` file for `cg ast`, when its plugin has one."""
+    plugin = owner(lang)
+    if plugin is None or plugin.unavailable_reason() is not None:
+        return None
+    if type(plugin).search_parts is LanguagePlugin.search_parts:
+        return None
+    return plugin.search_parts
 
 
 def rewrite(path: str, ast_grep_language: str, source_of: SourceReader) -> SourceRewrite | None:
