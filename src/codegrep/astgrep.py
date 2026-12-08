@@ -514,12 +514,30 @@ def _quoted_name_at(file: str, span: Span, name: str) -> tuple[int, int] | None:
 
 
 def _name_matches(file: str, span: Span, name: str) -> Iterator[tuple[int, re.Match[str]]]:
-    """Each whole-identifier occurrence of `name` within `span`, outside quotes."""
+    """Each whole-identifier occurrence of `name` within `span`, outside quotes, and
+    outside C-style comments unless every occurrence is in one.
+
+    Blender's `struct { /* ... no merge if ... */ ... } merge[4];` put the field's
+    name in the comment above its declarator.
+    """
     pattern = re.compile(r"(?<![\w$\"'`])" + re.escape(name) + r"(?![\w$\"'`])")
-    return (
+    found = [
         (line_1, m)
         for line_1, text in enumerate(cached_lines(file)[span.start - 1 : span.end], span.start)
         for m in pattern.finditer(text)
+    ]
+    return iter([f for f in found if not _in_comment(f[1])] or found)
+
+
+def _in_comment(m: re.Match[str]) -> bool:
+    """Whether `m` looks to be in a C-style comment on its line: after `//`, inside
+    an unclosed `/*`, or on a `* ...` continuation line of a block comment."""
+    before = m.string[: m.start()]
+    return (
+        "//" in before
+        or before.rfind("/*") > before.rfind("*/")
+        or before.lstrip() in {"*", "**"}
+        or before.lstrip().startswith("* ")
     )
 
 

@@ -50,6 +50,32 @@ class TestOutlineParsing:
         (fn,) = [s for s in o.flat() if s.name == "b"]
         assert (fn.span.start, fn.position.line, fn.position.character) == (1, 2, 1)
 
+    def test_name_position_skips_a_comment(self, tmp_path: Path, has_ast_grep: bool) -> None:
+        _need(has_ast_grep, "ast-grep")
+        # Blender's MOD_skin.cc: the field's name was placed in the comment above
+        # its declarator, and a later pass then dropped it as a name in a comment.
+        c_file = tmp_path / "s.c"
+        c_file.write_text(
+            "struct S {\n  struct {\n    /* no merge if frame is null */\n"
+            "    int corner;\n  } merge[4];\n};\n"
+        )
+        o = astgrep.outline_of(str(c_file))
+        assert o is not None
+        (field,) = [s for s in o.flat() if s.name == "merge"]
+        assert (field.name_line, field.name_column) == (5, 5)
+
+    def test_name_position_skips_a_trailing_comment(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        # TSX from Backlog.md: `label?: string; // optional label` is named at `label`.
+        ts_file = tmp_path / "p.tsx"
+        ts_file.write_text("interface P {\n  label?: string; // optional label\n}\n")
+        o = astgrep.outline_of(str(ts_file))
+        assert o is not None
+        (field,) = [s for s in o.flat() if s.name == "label"]
+        assert (field.name_line, field.name_column) == (2, 3)
+
     def test_normalises_language_specific_kinds(self, rs_file: Path, has_ast_grep: bool) -> None:
         _need(has_ast_grep, "ast-grep")
         o = astgrep.outline_of(str(rs_file))
