@@ -25,3 +25,47 @@ def test_blanking_extern_c_keeps_every_line(tmp_path: Path, has_ast_grep: bool) 
     # member below it was reported two lines early.
     text = '#define SEQ_FUNC extern "C"\n\ntypedef int seq_int_t;\n\nstruct S {\n  int *ptr;\n};\n'
     assert _members(tmp_path, "lib.h", text) == [(6, 8, "ptr")]
+
+
+def _names(path: Path) -> list[tuple[int, str, str]]:
+    (o,) = astgrep.outline((str(path),))
+    return [(s.name_line, s.raw_kind, s.name) for s in o.flat()]
+
+
+def test_cpp_export_macro_return_type(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # tree-sitter-cpp has no macro type specifier: `API(int) h(int);` was a
+    # variable named `int` and `API(int)` on its own line declared nothing.
+    path = tmp_path / "p.hpp"
+    path.write_text("int f(void *d);\n\nAPI(int)\ng(void *b);\n\nAPI(int) h(int);\n")
+    assert _names(path) == [(1, "function", "f"), (4, "function", "g"), (6, "function", "h")]
+
+
+def test_header_beside_cpp_keeps_macro_typed_prototypes(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From Blender's meshoptimizer bridge: a `.h` beside a `.cpp` is read as C++,
+    # and its `API(int)` prototypes all went.
+    (tmp_path / "decoder.cpp").write_text("int x;\n")
+    path = tmp_path / "decoder.h"
+    path.write_text(
+        "API(int)\ndecodeVertexBuffer(void *destination,\n  size_t n);\n\nAPI(void)\ndecodeFilterOct(void *buffer);\n"
+    )
+    assert _names(path) == [
+        (2, "function", "decodeVertexBuffer"),
+        (6, "function", "decodeFilterOct"),
+    ]
+
+
+def test_macro_lines_without_semicolons_are_not_return_types(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # Firefox's `NS_IMPL_*` / `NS_QUERYFRAME_*` lines run on without semicolons.
+    path = tmp_path / "p.cpp"
+    path.write_text(
+        "NS_IMPL_CYCLE_COLLECTING_ADDREF(nsPaper)\nNS_IMPL_CYCLE_COLLECTING_RELEASE(nsPaper)\n\nint nsPaper::Get() { return 0; }\n"
+    )
+    assert [n for _, _, n in _names(path)] == ["nsPaper::Get"]

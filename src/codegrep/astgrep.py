@@ -241,6 +241,18 @@ _AFTER_COMMA: Final = re.compile(r",[ \t]*(?://[^\n]*)?\n\s*\Z")
 # (`namespace std _GLIBCXX_VISIBILITY(default) {`, in every libstdc++ header)
 # is not C++ tree-sitter can read, and left `cow_string.h` an `ERROR` from its
 # first line to its last. The call is blanked to its width.
+# An export macro wrapping a declaration's return type, `API(int)` or Firefox's
+# `NS_IMETHODIMP_(MozExternalRefCountType)`, at the start of a line and followed by
+# a declarator. tree-sitter-c reads it as a `macro_type_specifier`; tree-sitter-cpp
+# has none and declares nothing (`API(int) h(int);` was a variable named `int`),
+# so for C++ the macro's name and parentheses are blanked, leaving the type.
+_MACRO_RETURN_TYPE: Final = re.compile(
+    r"^[ \t]*([A-Z][A-Z0-9_]*\()[ \t]*[A-Za-z_][\w \t*&:]*(\))"
+    # Not before another macro call: Firefox's `NS_QUERYFRAME_ENTRY(X)` lines run on
+    # without semicolons, and each would read as the next one's return type.
+    r"(?=[ \t]*\n?[ \t]*(?:[*&][ \t]*)*(?![A-Z][A-Z0-9_]*[ \t]*\()[A-Za-z_][\w:~]*[ \t]*\()",
+    re.MULTILINE,
+)
 _NAMESPACE_MACRO: Final = re.compile(
     r"\bnamespace\s+[\w:]+\s+([A-Z_][A-Z0-9_]*\s*\([^()\n]*\))(?=\s*\{)"
 )
@@ -898,17 +910,23 @@ def _rewrite_of(path: str, language: str, *, explicit_lang: bool) -> _Rewrite | 
 
 
 def _c_rewrite(path: str, source: str, c_lang: str, *, explicit_lang: bool) -> _Rewrite | None:
-    as_cpp = c_lang == "c" and not explicit_lang and _is_cpp_header(path, source)
-    expanded = _without_statement_macros(source)
+    as_cpp = _read_as_cpp(path, source, c_lang, explicit_lang=explicit_lang)
+    cpp = as_cpp or c_lang == "cpp"
+    expanded = _without_statement_macros(source, cpp=cpp)
     unconditional = _if_changed(_without_inner_conditionals(expanded), expanded)
     if not as_cpp and expanded == source and unconditional is None:
         return None
-    plain = _without_statement_macros(source, regions=False)
+    plain = _without_statement_macros(source, regions=False, cpp=cpp)
     # The file as ast-grep read it is the same parse, when no language changes.
     redundant = plain == expanded or (plain == source and not as_cpp)
     return _Rewrite(
         "cpp" if as_cpp else c_lang, expanded, None if redundant else plain, unconditional
     )
+
+
+def _read_as_cpp(path: str, source: str, c_lang: str, *, explicit_lang: bool) -> bool:
+    """Whether an inferred C header is C++, so it is re-parsed as C++."""
+    return c_lang == "c" and not explicit_lang and _is_cpp_header(path, source)
 
 
 def _if_changed(text: str, original: str) -> str | None:
@@ -1469,6 +1487,14 @@ def _outline_records(out: str) -> list[JsonValue]:
         raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
 
 
+def _return_type_only(m: re.Match[str]) -> str:
+    start = m.start()
+    text = m[0]
+    lo, hi = m.start(1) - start, m.end(1) - start
+    close = m.start(2) - start
+    return text[:lo] + _blanked(text[lo:hi]) + text[hi:close] + " "
+
+
 def _blanked(text: str) -> str:
     """`text` as spaces, its newlines kept: `\\s` in a pattern can cross a line, and
     a rewrite must keep every line where it was (`extern "C"` before a blank line
@@ -1476,11 +1502,14 @@ def _blanked(text: str) -> str:
     return blank(text)
 
 
-def _without_statement_macros(source: str, *, regions: bool = True) -> str:
+def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = False) -> str:
     """`source` with `_STATEMENT_MACROS` expanded, a namespace's visibility macro
     and a local macro declaration's `static` blanked, region macro lines as `;`,
-    and `extern "C"` blanked before a typedef, each padded to its own width."""
+    and `extern "C"` blanked before a typedef, each padded to its own width; for
+    C++ also a return type's export macro (`_MACRO_RETURN_TYPE`)."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
+    if cpp:
+        expanded = _MACRO_RETURN_TYPE.sub(_return_type_only, expanded)
     expanded = _NAMESPACE_MACRO.sub(
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )
