@@ -445,6 +445,20 @@ def _run_proc(args: list[str], *, stdin: str | None = None) -> subprocess.Comple
 # What follows a name where it is being defined rather than used as a type, tag
 # or receiver: `f(`, `T<`, `Foo {`, `Foo:`, `x =`, `S;`, or the end of the line.
 _DEFINES_NAME: Final = re.compile(r"\s*(?:[(<{:=;]|$)")
+# Or what comes before it: a keyword that only ever starts a definition, so that
+# `class C implements I` wins over `@B(builder = C.Builder.class)` above it. Not
+# `struct`, `enum` or `const`, which also come before a C type where it is used.
+_DEFINED_AFTER: Final = re.compile(
+    r"\b(?:class|interface|record|trait|object|module|namespace|protocol|actor"
+    r"|def|fn|func|fun|function)\s+\Z"
+)
+
+
+def _defines(m: re.Match[str]) -> bool:
+    """Whether the name `m` matched is where its line defines it."""
+    return bool(
+        _DEFINES_NAME.match(m.string, m.end()) or _DEFINED_AFTER.search(m.string, 0, m.start())
+    )
 
 
 def _lsp_column(file: str, row_0: int, col_0: int) -> int:
@@ -480,7 +494,7 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
     for line_1, m in chain([first], matches):
         if line_1 > first[0] + 1:
             break
-        if _DEFINES_NAME.match(m.string, m.end()):
+        if _defines(m):
             return line_1, m.start() + 1
     return first[0], first[1].start() + 1
 
