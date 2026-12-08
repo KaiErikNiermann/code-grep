@@ -36,6 +36,9 @@ CASES = {
     # From GTK and audaspace: a region macro on a line ending in `\r` was not
     # replaced, so the declarations after it parsed as something else.
     "bindings.h": "G_BEGIN_DECLS\n  GtkBindingSet    *binding_set;\n",
+    # The keyword after a declaration's start was read at the CRLF offsets: `const`
+    # came out as `variable`.
+    "consts.ts": "const a = 1;\nlet b = 2;\nexport const c = () => 3;\n",
     "triangle.cpp": "AUD_NAMESPACE_BEGIN\nfloat Triangle::getFrequency() const\n",
 }
 

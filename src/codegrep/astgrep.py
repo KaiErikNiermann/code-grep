@@ -606,7 +606,7 @@ def _language_items(
     """`items` after the fix-ups one language needs; each helper says what it fixes."""
     if language == "Rust" and not items_mode:
         return _with_module_bodies(path, items)
-    if (js_lang := _JS_FAMILY.get(language)) and (source := _source(path)) is not None:
+    if (js_lang := _JS_FAMILY.get(language)) and (source := _lf_source(path)) is not None:
         return _js_family_items(items, source.encode(), js_lang)
     if language == "Haskell":
         return _merged_equations(items)
@@ -1260,6 +1260,7 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
             f"cannot outline {path}: ast-grep does not recognise its language. "
             "Pass --lang to name it."
         )
+    source = source.replace("\r\n", "\n")  # as `_lf_source` reads it
     records = _outline_records(_run([*_outline_args(), "--stdin", "--lang", guessed], stdin=source))
     entry = jsonio.obj(records[0]) if records else {}
     language = jsonio.get_str(entry, "language", guessed)
@@ -1410,7 +1411,7 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
     lang = language.lower()
     if (kind := _OUTLINE_FALLBACK_KIND.get(lang)) is None:
         return ()
-    if (source := _source(file)) is None:
+    if (source := _lf_source(file)) is None:
         return ()
     rule = f"id: symbols\nlanguage: {lang}\nrule:\n  kind: {kind}"
     # By content, not path: given a path, ast-grep skips a file whose extension
