@@ -185,6 +185,40 @@ class TestFind:
             (4, "Config")
         ]
 
+    def test_second_annotation_of_a_class_is_the_class(
+        self, tmp_path: Path, has_rg: bool, has_ast_grep: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        _need(has_ast_grep, "ast-grep")
+        # From auth0-java: a Java class's span starts at its first annotation, and a
+        # hit on the second went forward to the class's first field. The class's
+        # name was also placed at `C` in `C.Builder.class`, a line early.
+        path = tmp_path / "C.java"
+        path.write_text(
+            "package p;\n\n@A(x = 1)\n@B(builder = C.Builder.class)\n"
+            "public final class C implements I {\n    private final int a;\n}\n"
+        )
+        hits = search.find("@", (str(path),), SearchOptions(fixed_string=True))
+        assert [(h.line, h.enclosing.name if h.enclosing else None) for h in hits] == [
+            (3, "C"),
+            (4, "C"),
+        ]
+        (o,) = astgrep.outline((str(path),))
+        assert (o.symbols[0].name_line, o.symbols[0].name_column) == (5, 20)
+
+    def test_class_name_is_not_the_interface_it_implements(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        _need(has_ast_grep, "ast-grep")
+        # From Firefox's Codec.java: the name was placed at `AsyncCodec.Callbacks`.
+        path = tmp_path / "Codec.java"
+        path.write_text(
+            "class Codec {\n  private final class Callbacks implements AsyncCodec.Callbacks {\n  }\n}\n"
+        )
+        (o,) = astgrep.outline((str(path),))
+        (inner,) = o.symbols[0].members
+        assert (inner.name, inner.name_line, inner.name_column) == ("Callbacks", 2, 23)
+
     def test_lang_filter_excludes_other_file_types(self, tree: Path, has_rg: bool) -> None:
         _need(has_rg, "rg")
         # `free_function` appears in prose in notes.md as well as in the Python.

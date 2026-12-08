@@ -237,10 +237,11 @@ def annotate(hits: tuple[Hit, ...], *, workers: int = 8) -> tuple[Hit, ...]:
 def _enclosing(hit: Hit, outline: Outline) -> Symbol | None:
     """The definition a hit belongs to; for a decorator line, the one it decorates.
 
-    Some grammars (TypeScript classes) already start a definition's span at its
-    decorators, and a field can carry its decorator on its own line; both are
-    the enclosing symbol already, so the forward search is only for a decorator
-    that sits above the span it belongs to.
+    Some grammars (TypeScript and Java classes) already start a definition's span
+    at its decorators, and a field can carry its decorator on its own line; both
+    are the enclosing symbol already, so the forward search is only for a
+    decorator that sits above the span it belongs to. One between the span's
+    start and its name, the second of a Java class's annotations, is its own.
     """
     inner = outline.enclosing(hit.line)
     if hit.text.lstrip().startswith(_DECORATOR_PREFIXES):
@@ -248,7 +249,7 @@ def _enclosing(hit: Hit, outline: Outline) -> Symbol | None:
     else:
         starts = frozenset(s.span.start for s in outline.flat())
         start = _decorator_start(cached_lines(hit.file), hit.line, starts)
-    if start is None or (inner is not None and inner.span.start == start):
+    if start is None or (inner is not None and inner.span.start <= start <= inner.name_line):
         return inner
     return outline.following(hit.line, within=inner) or inner
 
