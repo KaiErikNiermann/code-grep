@@ -22,6 +22,13 @@ row, col = node.start_point
 # ok: cg-tree-sitter-column-use-tsnode
 line = node.start_point.row + 1
 
+# ruleid: cg-c-literal-regex-use-c-not-code
+_C_LITERAL = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
+# ok: cg-c-literal-regex-use-c-not-code
+_C_NOT_CODE: Final = re.compile(r"/\*.*?\*/|\"(?:[^\"\\\n]|\\.)*+\"", re.DOTALL)
+# ok: cg-c-literal-regex-use-c-not-code
+_WORD = re.compile(r"\w+")
+
 raw = b"x"
 # ruleid: cg-byte-column-use-lines-characters
 col = len(raw[:3].decode("utf-8", errors="replace")) + 1

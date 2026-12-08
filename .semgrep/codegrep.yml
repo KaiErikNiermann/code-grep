@@ -70,6 +70,27 @@ rules:
     pattern: len($B.decode(...))
     metadata:
       rcp-origin: code-grep fuzz run 2026-12-08, cg find byte columns
+  # Merged 2026-12-09: `_misread_name` had its own regex for C string and
+  # character literals beside `_C_NOT_CODE`, which also covers comments.
+  - id: cg-c-literal-regex-use-c-not-code
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A regex for C string literals duplicates `codegrep.astgrep._C_NOT_CODE`,
+      which matches string and character literals and comments. Use it (2 copies
+      merged).
+    paths:
+      # A plugin tokenises its own language (redscript's `_BRACE_TOKEN` also
+      # matches braces), which is not the C helper.
+      exclude: [src/codegrep/plugins/]
+    patterns:
+      - pattern: re.compile($P, ...)
+      - pattern-not-inside: "_C_NOT_CODE: Final = re.compile(...)"
+      - metavariable-regex:
+          metavariable: $P
+          regex: '.*\\"\(\?:'
+    metadata:
+      rcp-origin: rcp run on code-grep 2026-12-09, duplicate literal regex
   # Fixed 2026-11-24 in search._build_args and astgrep's outline and search
   # calls: a file named `-u.py` was read as a flag by rg and ast-grep.
   - id: cg-subprocess-paths-after-double-dash

@@ -1447,7 +1447,7 @@ def _symbols_of(path: str, language: str, items: list[JsonValue]) -> tuple[Symbo
             return _without_misread_names(symbols, cached_lines(path))
         case "Rust":
             return _without_impl_restrictions(symbols)
-        case _:
+        case _:  # pyright strict wants the match exhaustive
             return symbols
 
 
@@ -1472,19 +1472,18 @@ def _without_impl_restrictions(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...
 _IN_MACRO_CALL_BEFORE: Final = re.compile(r"\b[A-Z][A-Z0-9_]*\([ \t]*\Z")
 _IN_MACRO_CALL_AFTER: Final = re.compile(r"[ \t]*\)[ \t]*(?:$|[A-Za-z_])")
 _DATA_KINDS: Final = frozenset({SymbolKind.FIELD, SymbolKind.VARIABLE})
-# A string or character literal on one line. tree-sitter's error recovery names
-# an enumerator from a word inside one: `X(A, 7.18.0, "Use B"),` lists `B`.
-_C_LITERAL: Final = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
 
 
 def _misread_name(s: Symbol, lines: tuple[str, ...]) -> bool:
     """Whether `s` is a C or C++ name no declaration gives: a macro's argument or
-    a word in a literal."""
+    a word in a literal or a comment."""
     text = lines[s.name_line - 1] if 0 < s.name_line <= len(lines) else ""
     at = s.name_column - 1
     if text[at : at + len(s.name)] != s.name:
         return False
-    if any(m.start() < at < m.end() for m in _C_LITERAL.finditer(text)):
+    # tree-sitter's error recovery names an enumerator from a word in a string:
+    # `X(A, 7.18.0, "Use B"),` listed `B`. No declaration is in a comment either.
+    if any(m.start() < at < m.end() for m in _C_NOT_CODE.finditer(text)):
         return True
     return (
         s.kind in _DATA_KINDS
