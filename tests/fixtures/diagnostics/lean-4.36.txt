@@ -1,0 +1,11 @@
+Bad.lean:1:15: error: Type mismatch
+  "s"
+has type
+  String
+but is expected to have type
+  Nat
+Bad.lean:3:21: error: unsolved goals
+⊢ False
+Bad.lean:6:15: error(lean.unknownIdentifier): Unknown identifier `foo`
+Bad.lean:8:4: warning: declaration uses `sorry`
+Bad.lean:10:20: error(lean.unknownIdentifier): Unknown identifier `bar`

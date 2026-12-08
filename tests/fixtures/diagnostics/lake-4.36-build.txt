@@ -1,0 +1,19 @@
+info: proj: no previous manifest, creating one from scratch
+info: toolchain not updated; already up-to-date
+✔ [2/8] Built Proj.Good (137ms)
+✖ [4/8] Building Proj.Bad (139ms)
+trace: .> LEAN_PATH=/work/proj/.lake/build/lib/lean /home/user/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean /work/proj/Proj/Bad.lean -o /work/proj/.lake/build/lib/lean/Proj/Bad.olean -i /work/proj/.lake/build/lib/lean/Proj/Bad.ilean -c /work/proj/.lake/build/ir/Proj/Bad.c --setup /work/proj/.lake/build/ir/Proj/Bad.setup.json --json
+error: Proj/Bad.lean:1:15: Type mismatch
+  "s"
+has type
+  String
+but is expected to have type
+  Nat
+error: Proj/Bad.lean:3:21: unsolved goals
+⊢ False
+error: Proj/Bad.lean:6:15: Unknown identifier `foo`
+warning: Proj/Bad.lean:8:4: declaration uses `sorry`
+error: Proj/Bad.lean:10:20: Unknown identifier `bar`
+Some required targets logged failures:
+- Proj.Bad
+error: build failed

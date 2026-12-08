@@ -13,6 +13,7 @@ from codegrep.diagnostics import (
     parse_all,
     parse_eslint,
     parse_gcc,
+    parse_lean,
     parse_ocaml,
     parse_pyrefly,
     parse_pyright,
@@ -368,3 +369,57 @@ class TestUnlocated:
     def test_pyright_uri_is_unquoted(self) -> None:
         (d,) = parse_pyright('File or directory "file:///a/b%20c.py" does not exist\n')
         assert d.file == "/a/b c.py"
+
+
+class TestLean:
+    # `lean` and `lake build` from Lean 4.36.0 on the same file (TASK-21).
+    # Lean's columns are 0-based, so `"s"` at index 15 of line 1 is column 16.
+    def test_plain_lean_output(self) -> None:
+        diags = parse_lean(_fixture("lean-4.36.txt"))
+        assert _rows(diags) == [
+            ("error", "Bad.lean", 1, 16, None),
+            ("error", "Bad.lean", 3, 22, None),
+            ("error", "Bad.lean", 6, 16, "lean.unknownIdentifier"),
+            ("warning", "Bad.lean", 8, 5, None),
+            ("error", "Bad.lean", 10, 21, "lean.unknownIdentifier"),
+        ]
+        assert diags[0].message == (
+            'Type mismatch "s" has type String but is expected to have type Nat'
+        )
+        assert diags[1].message == "unsolved goals \u22a2 False"
+
+    def test_lake_build_output_is_auto_detected(self) -> None:
+        diags = parse_all(_fixture("lake-4.36-build.txt"))
+        assert {d.tool for d in diags} == {"lean"}
+        assert _rows(diags) == [
+            ("error", "Proj/Bad.lean", 1, 16, None),
+            ("error", "Proj/Bad.lean", 3, 22, None),
+            ("error", "Proj/Bad.lean", 6, 16, None),
+            ("warning", "Proj/Bad.lean", 8, 5, None),
+            ("error", "Proj/Bad.lean", 10, 21, None),
+            ("error", None, None, None, None),
+        ]
+        assert diags[-1].message == "build failed"
+
+    def test_lake_errors_without_a_position_name_their_file(self) -> None:
+        diags = parse_all(_fixture("lake-4.36-import.txt"))
+        assert [(d.file, d.message) for d in diags] == [
+            ("/work/proj/Proj/Missing.lean", "no such file or directory (error code: 2)"),
+            ("Proj/Imp.lean", "bad import 'Proj.Missing'"),
+            (None, "build failed"),
+        ]
+
+    def test_plain_lean_output_is_not_read_as_cc(self) -> None:
+        assert {d.tool for d in parse_all(_fixture("lean-4.36.txt"))} == {"lean"}
+
+    def test_a_long_goal_is_cut(self) -> None:
+        text = "A.lean:1:0: error: unsolved goals\n" + "".join(f"h{i} : P\n" for i in range(20))
+        (d,) = parse_lean(text)
+        assert d.message.endswith("h7 : P ...")
+
+    def test_cargo_errors_are_not_read_as_lake_errors(self) -> None:
+        assert parse_lean("error: could not compile `x`\nerror: build failed\n") == ()
+
+    def test_a_windows_path(self) -> None:
+        (d,) = parse_lean("C:\\proj\\A.lean:3:4: error: boom\n")
+        assert (d.file, d.line, d.column) == ("C:\\proj\\A.lean", 3, 5)

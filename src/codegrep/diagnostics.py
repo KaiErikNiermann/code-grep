@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from itertools import pairwise
 from typing import Final
 from urllib.parse import unquote, urlparse
@@ -77,6 +78,7 @@ _RUSTC_LOC: Final = re.compile(rf"^\s*--> {_FILE}:(?P<line>\d+):(?P<col>\d+)")
 # `test failed, to rerun pass --lib` line is matched by substring instead, since
 # it starts with `test` or `doctest`.
 _RUSTC_SUMMARIES: Final = ("could not compile", "aborting due to")
+_LEAN_IN_MSG: Final = re.compile(r"^[^:]+?\.lean:")
 
 
 def parse_rustc(text: str) -> tuple[Diagnostic, ...]:
@@ -212,6 +214,8 @@ def _rustc_compiler(lines: list[str]) -> tuple[Diagnostic, ...]:
         msg = m.group("msg").strip()
         if msg.startswith(_RUSTC_SUMMARIES) or "failed, to rerun pass" in msg:
             continue
+        if _LEAN_IN_MSG.match(msg):
+            continue  # Lake's `error: File.lean:3:4: msg`, which `parse_lean` reads.
         file = ln = col = None
         for nxt in lines[i + 1 : i + 4]:
             if (loc := _RUSTC_LOC.match(nxt)) is not None:
@@ -464,17 +468,25 @@ def parse_gcc(text: str) -> tuple[Diagnostic, ...]:
     return tuple(d for line in text.splitlines() if (d := _gcc_line(line.strip())) is not None)
 
 
+def _gcc_located(m: re.Match[str]) -> Diagnostic | None:
+    # Lean's `File.lean:3:4: error: msg` has this shape, with a 0-based column;
+    # `parse_lean` reads it.
+    if m.group("file").endswith(".lean"):
+        return None
+    return Diagnostic(
+        tool="cc",
+        severity=_sev(m.group("sev").split()[-1]),
+        file=m.group("file"),
+        line=int(m.group("line")),
+        column=int(m.group("col")),
+        code=None,
+        message=m.group("msg").strip(),
+    )
+
+
 def _gcc_line(line: str) -> Diagnostic | None:
     if (m := _GCC.match(line)) is not None:
-        return Diagnostic(
-            tool="cc",
-            severity=_sev(m.group("sev").split()[-1]),
-            file=m.group("file"),
-            line=int(m.group("line")),
-            column=int(m.group("col")),
-            code=None,
-            message=m.group("msg").strip(),
-        )
+        return _gcc_located(m)
     if (m := _CC_LINK_REF.match(line)) is not None:
         return _unlocated("cc", m.group("file"), m.group("msg").strip())
     if (m := _CC_TOOL.match(line)) is None:
@@ -548,6 +560,79 @@ def _indented_after(lines: list[str], head: int) -> list[str]:
     out: list[str] = []
     for line in lines[head + 1 :]:
         if not line.strip() or not line[0].isspace():
+            break
+        out.append(line.strip())
+    return out
+
+
+# --- Lean 4 / Lake -----------------------------------------------------------
+# `lean` prints `File.lean:3:21: error: msg`, with a code since 4.2x:
+# `error(lean.unknownIdentifier): msg`; Lake puts the severity first and drops
+# the code: `error: Proj/Bad.lean:3:21: msg`. The column is 0-based (`def a :
+# Nat := "s"` reports its `"s"` at :1:15). A message goes on over unindented
+# lines (a type mismatch, a goal) until the next diagnostic or Lake status line.
+# Lake's own errors have no position (`error: build failed`, `error: Proj/X.lean:
+# bad import 'Y'`); they are taken only from output that is clearly Lake's, so a
+# cargo `error: msg` is not read as Lean.
+_LEAN_FILE: Final = r"(?P<file>(?:[A-Za-z]:)?[^:]+?\.lean)"
+_LEAN_SEV: Final = r"(?P<sev>error|warning|info)"
+_LEAN_PLAIN: Final = re.compile(
+    rf"^{_LEAN_FILE}:(?P<line>\d+):(?P<col>\d+): {_LEAN_SEV}(?:\((?P<code>[\w.]+)\))?: (?P<msg>.*)$"
+)
+_LEAN_LAKE: Final = re.compile(
+    rf"^{_LEAN_SEV}: {_LEAN_FILE}:(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$"
+)
+_LEAN_LAKE_FILE: Final = re.compile(rf"^{_LEAN_SEV}: {_LEAN_FILE}: (?P<msg>.*)$")
+# Lake's `info:` lines (a manifest created, a toolchain checked) report nothing wrong.
+_LAKE_OWN: Final = re.compile(r"^(?P<sev>error|warning): (?P<msg>.*)$")
+_LAKE_STATUS: Final = re.compile(r"^(?:[✔✖⚠] \[\d+/\d+\]|trace: |Some required targets|- )")
+_LAKE_FILE_NOTE: Final = re.compile(r"^\s+file: (?P<file>.+)$")
+# A goal can run to hundreds of lines; this many are kept, then `...`.
+_LEAN_MSG_LINES: Final = 8
+
+
+def parse_lean(text: str) -> tuple[Diagnostic, ...]:
+    lines = text.splitlines()
+    lake = any(_LAKE_STATUS.match(line) for line in lines)
+    out: list[Diagnostic] = []
+    for i, line in enumerate(lines):
+        if (d := _lean_line(line, lake=lake)) is not None:
+            rest = _lean_continuation(lines, i + 1)
+            if d.file is None and rest and (note := _LAKE_FILE_NOTE.match(lines[i + 1])):
+                d = replace(d, file=note.group("file").strip())
+            elif d.line is not None and rest:
+                d = replace(d, message=" ".join([d.message, *rest]))
+            out.append(d)
+    return tuple(out)
+
+
+def _lean_line(line: str, *, lake: bool) -> Diagnostic | None:
+    if (m := _LEAN_PLAIN.match(line) or _LEAN_LAKE.match(line)) is not None:
+        code = m.group("code") if "code" in m.groupdict() else None
+        return Diagnostic(
+            tool="lean",
+            severity=_sev(m.group("sev")),
+            file=m.group("file"),
+            line=int(m.group("line")),
+            column=int(m.group("col")) + 1,
+            code=code,
+            message=m.group("msg").strip(),
+        )
+    if (m := _LEAN_LAKE_FILE.match(line)) is not None:
+        return _unlocated("lean", m.group("file"), m.group("msg").strip(), _sev(m.group("sev")))
+    if lake and (m := _LAKE_OWN.match(line)) is not None:
+        return _unlocated("lean", None, m.group("msg").strip(), _sev(m.group("sev")))
+    return None
+
+
+def _lean_continuation(lines: list[str], start: int) -> list[str]:
+    """The lines after a diagnostic's head that carry on its message."""
+    out: list[str] = []
+    for line in lines[start:]:
+        if not line.strip() or _LAKE_STATUS.match(line) or _lean_line(line, lake=True):
+            break
+        if len(out) == _LEAN_MSG_LINES:
+            out.append("...")
             break
         out.append(line.strip())
     return out
@@ -686,6 +771,7 @@ def parse_xenon(text: str) -> tuple[Diagnostic, ...]:
 # first chance to claim a line. One table, so a parser added here is auto-detected
 # too (xenon once had to be added to a second list as well).
 PARSERS: Final[dict[str, Parser]] = {
+    "lean": parse_lean,
     "cargo": parse_rustc,
     "tsc": parse_tsc,
     "pyright": parse_pyright,
@@ -719,12 +805,17 @@ def parse_all(text: str, *, tool: str | None = None) -> tuple[Diagnostic, ...]:
             raise ValueError(f"unknown tool {tool!r}; known: {', '.join(sorted(PARSERS))}")
         return parser(text)
     seen: set[tuple[str | None, int | None, int | None, str | None, str]] = set()
+    # A message one parser placed in a file, another may report with no place
+    # (Lake's `error: msg` then `  file: x`, which cargo's `error: msg` also takes).
+    placed: set[str] = set()
     out: list[Diagnostic] = []
     for parser in PARSERS.values():
         for d in parser(text):
             key = (d.file, d.line, d.column, d.code, d.message)
-            if key in seen:
+            if key in seen or (d.file is None and d.message in placed):
                 continue
             seen.add(key)
+            if d.file is not None:
+                placed.add(d.message)
             out.append(d)
     return tuple(out)

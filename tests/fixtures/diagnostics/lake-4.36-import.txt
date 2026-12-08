@@ -1,0 +1,9 @@
+✖ [2/5] Running Proj.Missing
+error: no such file or directory (error code: 2)
+  file: /work/proj/Proj/Missing.lean
+✖ [4/5] Running Proj.Imp
+error: Proj/Imp.lean: bad import 'Proj.Missing'
+Some required targets logged failures:
+- Proj.Missing
+- Proj.Imp
+error: build failed

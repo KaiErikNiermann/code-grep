@@ -88,6 +88,7 @@ SAMPLES: dict[str, tuple[str, tuple[str, int | None]]] = {
     "ruff": ("src/a.py:3:1: F401 `os` imported but unused\n", ("src/a.py", 3)),
     "cc": ("main.c:10:3: error: expected ';' before '}' token\n", ("main.c", 10)),
     "ocaml": ('File "src/a.ml", line 120, characters 4-9:\nError: Unbound value foo\n', ("src/a.ml", 120)),
+    "lean": ("Foo/Bar.lean:12:4: error(lean.unknownIdentifier): Unknown identifier `x`\n", ("Foo/Bar.lean", 12)),
     "pytest": ("FAILED tests/test_x.py::test_y - AssertionError: assert 1 == 2\n", ("tests/test_x.py", None)),
     "eslint": ("src/a.ts\n  12:5  error  Unexpected any  no-explicit-any\n", ("src/a.ts", 12)),
     "xenon": ('ERROR:xenon:block "src/x.py:7 f" has a rank of C\n', ("src/x.py", 7)),
