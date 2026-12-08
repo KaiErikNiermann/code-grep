@@ -11,6 +11,7 @@ from dataclasses import replace
 
 from tree_sitter import Node
 
+from codegrep.lines import BOM
 from codegrep.models import Outline, Span, Symbol
 
 
@@ -33,12 +34,16 @@ class SourceLines:
     def line(self, line_1: int) -> str:
         """Line `line_1` (1-indexed) as text, without its line ending."""
         raw = self._raw[line_1 - 1] if 0 < line_1 <= len(self._raw) else b""
+        raw = raw.removeprefix(BOM) if line_1 == 1 else raw
         return raw.decode("utf-8", errors="replace").removesuffix("\r")
 
     def column(self, node: Node) -> int:
         """1-indexed character column of `node`; tree-sitter counts bytes."""
         row, col = node.start_point
         raw = self._raw[row] if row < len(self._raw) else b""
+        # A byte order mark is no column (see `lines.split_lines`).
+        if row == 0 and raw.startswith(BOM):
+            raw, col = raw[len(BOM) :], max(0, col - len(BOM))
         return len(raw[:col].decode("utf-8", errors="replace")) + 1
 
 

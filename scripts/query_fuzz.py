@@ -96,7 +96,7 @@ VARIANTS: dict[str, Variant] = {
     "crlf": Variant(_crlf),
     "no-final-newline": Variant(_no_final_newline, compare_ends=False),
     "trailing-space": Variant(_trailing_space),
-    "bom": Variant(_bom, skip_first_line=True),
+    "bom": Variant(_bom),
 }
 
 

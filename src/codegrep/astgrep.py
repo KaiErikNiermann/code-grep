@@ -39,7 +39,7 @@ from codegrep import (
 )
 from codegrep.cachefile import cache_dir, cached_text
 from codegrep.jsonio import JsonObject, JsonValue
-from codegrep.lines import blank, cached_lines, split_keeping_ends
+from codegrep.lines import blank, bom_columns, cached_lines, split_keeping_ends
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
 from codegrep.tool_exit import check_exit
@@ -423,6 +423,11 @@ def _run_proc(args: list[str], *, stdin: str | None = None) -> subprocess.Comple
 _DEFINES_NAME: Final = re.compile(r"\s*(?:[(<{:=;]|$)")
 
 
+def _lsp_column(file: str, row_0: int, col_0: int) -> int:
+    """ast-grep's 0-indexed column as a 1-indexed LSP one, which a BOM is not part of."""
+    return col_0 + 1 - (bom_columns(file) if row_0 == 0 else 0)
+
+
 def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[int, int]:
     """1-indexed `(line, column)` of the identifier `name` within `span`, for LSP.
 
@@ -435,7 +440,7 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
     Falls back to the node's own start when the name is not in the span.
     """
     if not name:
-        return span.start, node_col_0 + 1
+        return span.start, _lsp_column(file, span.start - 1, node_col_0)
     matches = _name_matches(file, span, name)
     if (first := next(matches, None)) is None and ("::" in name or "<" in name):
         # A qualified name or a specialisation rejoined from several lines is not
@@ -447,7 +452,7 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
     if first is None:
         # A name that is itself a string literal (`declare module "@scope/pkg"`).
         quoted = _quoted_name_at(file, span, name)
-        return quoted or (span.start, node_col_0 + 1)
+        return quoted or (span.start, _lsp_column(file, span.start - 1, node_col_0))
     for line_1, m in chain([first], matches):
         if line_1 > first[0] + 1:
             break
@@ -1705,7 +1710,8 @@ def _matches(stdout: str) -> Iterator[_Match]:
             jsonio.get_str(m, "file"),
             jsonio.get_int(start, "line"),
             jsonio.get_int(start, "column"),
-            jsonio.get_str(m, "lines") or jsonio.get_str(m, "text"),
+            # The first line keeps a byte order mark, which `lines.split_lines` drops.
+            (jsonio.get_str(m, "lines") or jsonio.get_str(m, "text")).removeprefix("\ufeff"),
         )
 
 
@@ -1738,7 +1744,8 @@ def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...
         proc = _run_proc(_search_args(pattern, lang, paths))
         stderr = proc.stderr
         hits = [
-            Hit(m.file, m.row + 1, m.column + 1, _first_line(m.text)) for m in _matches(proc.stdout)
+            Hit(m.file, m.row + 1, _lsp_column(m.file, m.row, m.column), _first_line(m.text))
+            for m in _matches(proc.stdout)
         ]
     if _PATTERN_ERROR_NODE in stderr:
         log.warning(

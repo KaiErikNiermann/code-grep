@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from codegrep import astgrep
+from codegrep import astgrep, search
+from codegrep.lines import read_lines
 
 pytestmark = pytest.mark.usefixtures("has_ast_grep")
 
@@ -66,3 +67,36 @@ def test_scala_indented_body_ends_on_its_last_line(tmp_path: Path, has_ast_grep:
     path.write_text("object Indented:\n  def body(): Int = 1\n  val x = 2\n")
     (o,) = astgrep.outline((str(path),))
     assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [("Indented", 1, 3)]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("b.c", "int foo(void) { return 1; }\n"),
+        ("b.py", "def foo():\n    pass\n"),
+        ("b.ml", "let foo = 1\n"),
+    ],
+)
+def test_bom_is_no_column(tmp_path: Path, name: str, text: str, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # Editors and language servers drop a BOM; ast-grep and tree-sitter count it,
+    # so the outline put `foo` one column past where `cg find` (ripgrep) did.
+    path = tmp_path / name
+    path.write_bytes(b"\xef\xbb\xbf" + text.encode())
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.name_line, s.name_column) for s in o.symbols] == [
+        ("foo", 1, text.index("foo") + 1)
+    ]
+    (hit,) = search.find("foo", (str(path),), search.SearchOptions(), annotated=False)
+    assert hit.column == text.index("foo") + 1
+    assert read_lines(path)[0] == text.split("\n")[0]
+
+
+def test_bom_is_no_column_in_ast_hits(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    path = tmp_path / "b.c"
+    path.write_bytes(b"\xef\xbb\xbfint foo(void) { return 1; }\n")
+    (hit,) = astgrep.search("foo", (str(path),), lang="c")
+    assert (hit.line, hit.column, hit.text) == (1, 5, "int foo(void) { return 1; }")

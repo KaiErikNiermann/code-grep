@@ -11,13 +11,32 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
+BOM = b"\xef\xbb\xbf"
+
+
+def bom_columns(file: str) -> int:
+    """The columns a UTF-8 byte order mark takes at the start of `file`'s first line:
+    1 when it has one, which a tool that counts it adds to every column there."""
+    return 1 if _starts_with_bom(file) else 0
+
+
+@functools.lru_cache(maxsize=512)
+def _starts_with_bom(file: str) -> bool:
+    try:
+        with Path(file).open("rb") as f:
+            return f.read(3) == BOM
+    except OSError:
+        return False
+
 
 def split_lines(source: bytes) -> tuple[str, ...]:
     """`source` split at `\\n`, each line decoded and without its `\\r`.
 
-    A final line ending does not start another line, as `splitlines` has it.
+    A final line ending does not start another line, as `splitlines` has it, and
+    a UTF-8 byte order mark is not part of the first line: editors and language
+    servers drop it, so a column counted with it is one past theirs.
     """
-    raw = source.split(b"\n")
+    raw = source.removeprefix(BOM).split(b"\n")
     if raw and not raw[-1]:
         raw.pop()
     return tuple(r.decode("utf-8", errors="replace").removesuffix("\r") for r in raw)
