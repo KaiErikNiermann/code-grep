@@ -247,16 +247,21 @@ def _decorator_start(lines: tuple[str, ...], line: int, starts: frozenset[int]) 
     """The line a multi-line decorator opened on, if `line` is a continuation of one.
 
     Bracket depth is counted naively (brackets in strings count too), which is
-    enough for the argument lists decorators and attributes actually carry. The
-    walk stops at a line where a definition starts, so the open `(` of a
-    multi-line `def f(` signature is not taken for a decorator's.
+    enough for the argument lists decorators and attributes actually carry; a
+    brace is not counted, since the one that opens a body (a Swift `extension`
+    under its `@available` lines) is no decorator's. The walk stops at a line
+    where a definition starts, so the open `(` of a multi-line `def f(` signature
+    is not taken for a decorator's, and `line` itself starting one is never a
+    continuation.
     """
+    if line in starts:
+        return None
     depth = 0
     for n in range(line - 1, max(line - _DECORATOR_LOOKBACK, 1) - 1, -1):
         text = lines[n - 1].strip() if n <= len(lines) else ""
         if not text:
             return None
-        depth += sum(text.count(c) for c in "([{") - sum(text.count(c) for c in ")]}")
+        depth += sum(text.count(c) for c in "([") - sum(text.count(c) for c in ")]")
         if text.startswith(_DECORATOR_PREFIXES):
             return n if depth > 0 else None
         if n in starts:

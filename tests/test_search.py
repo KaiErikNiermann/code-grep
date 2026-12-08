@@ -166,6 +166,25 @@ class TestFind:
             (10, "top"),
         ]
 
+    def test_definition_under_an_attributed_block_is_its_own_enclosing(
+        self, tmp_path: Path, has_rg: bool, has_ast_grep: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        _need(has_ast_grep, "ast-grep")
+        # From WebKit's WebPage+Transferable.swift: the walk up from line 4 counted
+        # the extension's `{` as an open attribute bracket, reached `@available`,
+        # and gave the hit to the struct defined after it, `Region`.
+        (tmp_path / "w.swift").write_text(
+            "@available(tvOS, unavailable)\nextension WebPage: Transferable {\n"
+            "    /// A configuration.\n    public struct Config: Sendable {\n"
+            "        public struct Region: Sendable {\n            let x: Int\n        }\n"
+            "    }\n}\n"
+        )
+        hits = search.find("Config", (str(tmp_path),), SearchOptions(fixed_string=True))
+        assert [(h.line, h.enclosing.name if h.enclosing else None) for h in hits] == [
+            (4, "Config")
+        ]
+
     def test_lang_filter_excludes_other_file_types(self, tree: Path, has_rg: bool) -> None:
         _need(has_rg, "rg")
         # `free_function` appears in prose in notes.md as well as in the Python.
