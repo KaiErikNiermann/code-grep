@@ -42,4 +42,4 @@ Structural search by code shape, via ast-grep. Use it when the target is a shape
 cg ast 'except: $$$' --lang python
 ```
 
-OCaml and GDScript are refused, because ast-grep has no grammar for them. See {doc}`../languages`.
+OCaml and GDScript are refused, because ast-grep has no grammar for them. Lean (`--lang lean`) is searched one command at a time where the grammar cannot parse a whole file. See {doc}`../languages`.

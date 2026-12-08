@@ -118,9 +118,10 @@ poetry run pyright 2>&1 | cg errors
 just build 2>&1 | cg errors --context      # + the code at each location
 ```
 
-Parses cargo/rustc, tsc, pyright, pyrefly, ruff, gcc/clang, OCaml/dune, Lean/Lake,
-pytest, eslint and xenon, auto-detecting which are present — **several at once in one log**,
-which no single `grep` can do. Output is `severity file:line:col code message`.
+Parses cargo/rustc, tsc, pyright, pyrefly, ruff, gcc/clang, OCaml/dune,
+Lean/Lake, pytest, eslint and xenon, auto-detecting which are present —
+**several at once in one log**, which no single `grep` can do. Output is
+`severity file:line:col code message`.
 Exits 1 when it reports an error, 0 for warnings only or a clean log, so
 `cargo build 2>&1 | cg errors && deploy` deploys only a clean build.
 
@@ -202,6 +203,13 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
   at-rule under its prelude (`@layer base`, `@media (...)`), custom properties
   (`--gap`) as variables, nested to any depth. `cg show F@'@layer base'` and
   `cg show F@--gap` work; `cg ast --lang css` goes to ast-grep as usual.
+- **Lean 4 (`.lean`)** — read through a vendored tree-sitter-lean4 grammar,
+  compiled into cg's cache on first use (needs a C compiler), one command at a
+  time so an unknown construct does not hide the rest of the file.
+  Declarations nest under namespaces; `cg show F@Ns.decl.helper` takes the
+  full dotted name; an anonymous instance is named by its type (`HasArea
+  Shape`). `cg ast --lang lean` works, and `cg errors` reads `lean` and
+  `lake build` output (Lean's 0-based columns made 1-based).
 - **Lua, Elixir, Scala and Haskell** — outlined through cg's own ast-grep
   rules (ast-grep 0.51 has none for them). Lua functions keep their table
   name (`M.run`, `M:method`), and `cg show F@run` finds `M.run`. A Haskell

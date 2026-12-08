@@ -6,7 +6,7 @@ Documentation: https://kaierikniermann.github.io/code-grep/
 
 ## Install
 
-Requires Python 3.13 or later, and on PATH `ast-grep` (0.51 or later for compix) and `ripgrep`. A C compiler (`cc`, `gcc` or `clang`) is optional: it is needed only to read compix files.
+Requires Python 3.13 or later, and on PATH `ast-grep` (0.51 or later for compix) and `ripgrep`. A C compiler (`cc`, `gcc` or `clang`) is optional: it is needed only to read compix and Lean files.
 
 ```sh
 pipx install .            # a copy of the current tree
@@ -18,7 +18,7 @@ A plain `pipx install .` copies the package, and the global `cg` then silently
 keeps running whatever was current at install time. `cg --version` prints the
 directory the running code was loaded from, so a stale copy shows up there.
 
-compix (`.cx`) is read through a grammar that cg vendors and compiles into `$XDG_CACHE_HOME/codegrep/` (default `~/.cache/codegrep/`) on first use; without a C compiler, every other language still works. compix and redscript (`.script`, `.reds`) come from language plugins, which can be turned off and added to: see [docs/plugins.md](docs/plugins.md).
+compix (`.cx`) and Lean 4 (`.lean`) are read through grammars that cg vendors and compiles into `$XDG_CACHE_HOME/codegrep/` (default `~/.cache/codegrep/`) on first use; without a C compiler, every other language still works. Lean files are split into commands and parsed one command at a time, so one construct the grammar does not know does not hide the rest of the file. compix, Lean and redscript (`.script`, `.reds`) come from language plugins, which can be turned off and added to: see [docs/plugins.md](docs/plugins.md).
 
 OCaml (`.ml`, `.mli`), GDScript (`.gd`), CSS and Svelte components are outlined with the tree-sitter grammars installed as Python dependencies, since ast-grep has no grammar (OCaml, GDScript) or no outline rules (CSS) for them; `cg ast` works on CSS and refuses OCaml and GDScript.
 
@@ -87,4 +87,4 @@ just docs                             # the Sphinx site in docs/, built with -W
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Vendored third-party code keeps its own license: the compix grammar in `src/codegrep/plugins/compix/grammar/` is generated from tree-sitter-compix (MIT), and the docs' command palette bundle `docs/_static/vendor/ninja-keys.bundled.js` is ninja-keys (MIT) with lit (BSD-3-Clause, license headers kept in the file).
+MIT, see [LICENSE](LICENSE). Vendored third-party code keeps its own license: the compix grammar in `src/codegrep/plugins/compix/grammar/` is generated from tree-sitter-compix (MIT), the Lean grammar in `src/codegrep/plugins/lean/grammar/` from tree-sitter-lean4 (MIT), and the docs' command palette bundle `docs/_static/vendor/ninja-keys.bundled.js` is ninja-keys (MIT) with lit (BSD-3-Clause, license headers kept in the file).
