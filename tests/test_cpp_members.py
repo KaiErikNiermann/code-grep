@@ -30,7 +30,11 @@ def test_a_pointer_to_member_after_a_typed_field_is_a_field(
         "static constexpr struct BrowseCommand {\n  Command reverse, forward;\n"
         "  nsresult (NS_STDCALL nsISelectionController::*scroll)(bool);\n} cmds[] = {};\n"
     )
-    assert _members(tmp_path, text) == [("field", "reverse"), ("field", "scroll")]
+    assert _members(tmp_path, text) == [
+        ("field", "reverse"),
+        ("field", "forward"),
+        ("field", "scroll"),
+    ]
 
 
 def test_a_struct_declared_in_a_variable_gets_the_member_fixes(

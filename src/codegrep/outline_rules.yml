@@ -228,3 +228,33 @@ rule:
     pattern: $NAME
 name: $NAME
 isExported: true
+---
+# ast-grep's default Swift protocol rules (0.51.0) list a protocol's functions but
+# not its properties (`var b: Int { get }`, a `protocol_property_declaration`).
+id: cg-swift-protocol-property
+language: Swift
+role: member
+parentRuleIds: [swift-protocol]
+symbolType: property
+rule:
+  kind: protocol_property_declaration
+  has:
+    field: name
+    has: {kind: simple_identifier, pattern: $NAME}
+name: $NAME
+isPublic: true
+---
+# A Java interface's constants (`int C = 3;`) are `constant_declaration`s, which
+# the default `java-member-field` rule (0.51.0) does not match.
+id: cg-java-interface-constant
+language: Java
+role: member
+parentRuleIds: [java-interface]
+symbolType: constant
+rule:
+  kind: constant_declaration
+  has:
+    field: declarator
+    has: {field: name, pattern: $NAME}
+name: $NAME
+isPublic: true

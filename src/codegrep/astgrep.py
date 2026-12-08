@@ -10,6 +10,7 @@ model in `models.py`, and locate the identifier column that the LSP tool needs.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import functools
 import logging
 import os
@@ -23,7 +24,19 @@ from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple
 
-from codegrep import cdecl, css, gdscript, jsonio, nesting, ocaml, order, plugins, ripgrep, svelte
+from codegrep import (
+    cdecl,
+    css,
+    declarators,
+    gdscript,
+    jsonio,
+    nesting,
+    ocaml,
+    order,
+    plugins,
+    ripgrep,
+    svelte,
+)
 from codegrep.cachefile import cache_dir, cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.lines import cached_lines, split_keeping_ends
@@ -1180,9 +1193,17 @@ def _named(items: list[JsonValue]) -> Iterator[JsonObject]:
     return (i for i in map(jsonio.obj, items) if jsonio.get_str(i, "name").strip())
 
 
-def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
+def _symbols_of(path: str, language: str, items: list[JsonValue]) -> tuple[Symbol, ...]:
+    """The symbols of ast-grep's `items` for `path`, after the fix-ups every outline gets."""
     items = _c_family_items(path, language, items)
-    symbols = tuple(_parse_symbol(i, path) for i in _named(items))
+    if language in declarators.LANGUAGES:
+        with contextlib.suppress(OSError):
+            items = declarators.with_later_declarators(items, Path(path).read_bytes())
+    return tuple(_parse_symbol(i, path) for i in _named(items))
+
+
+def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
+    symbols = _symbols_of(path, language, items)
     return Outline(
         file=path, language=language, symbols=symbols or _fallback_symbols(path, language)
     )
@@ -1233,8 +1254,7 @@ def _nested(
         items = _stdin_items(blanked, language.lower())
         if js_lang := _JS_FAMILY.get(language):
             items = _js_family_items(items, blanked.encode(), js_lang)
-        items = _c_family_items(path, language, items)
-        return tuple(_parse_symbol(i, path) for i in _named(items))
+        return _symbols_of(path, language, items)
 
     return nesting.nest(symbols, source, language, outline_text)
 
