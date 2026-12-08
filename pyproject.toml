@@ -101,7 +101,7 @@ errors = { method-assign = "ignore" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 addopts = "-q"
 
 [build-system]

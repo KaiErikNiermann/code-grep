@@ -123,6 +123,10 @@ board port="6425" host=env("BACKLOG_BOARD_HOST", ""):
 sweep root per_ext="30" seed="7":
     poetry run python scripts/outline_sweep.py "{{ root }}" "{{ per_ext }}" "{{ seed }}"
 
+# Check show/find/ast queries and outlines under neutral edits (CRLF, BOM, ...) on real files under ROOT
+fuzz root per_ext="30" seed="7":
+    poetry run python -m scripts.query_fuzz "{{ root }}" "{{ per_ext }}" "{{ seed }}"
+
 # The full static-analysis gauntlet (rcp) over this repository
 [positional-arguments]
 gauntlet *flags:
