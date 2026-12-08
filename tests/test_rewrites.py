@@ -204,3 +204,18 @@ def test_word_in_a_string_is_not_an_enumerator(tmp_path: Path, has_ast_grep: boo
     names = [name for _, _, name in _names(path)]
     assert "CURLOPT_SEEKFUNCTION" not in names
     assert names[-1] == "CURLOPT_LASTENTRY"
+
+
+def test_misparse_of_a_trailing_space_does_not_outweigh_its_fix(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From ksh93's builtins.c: the file as written, which loses the line after
+    # `#else  `, listed more than the rewrite that fixed it and was kept over it.
+    path = tmp_path / "b.c"
+    path.write_text(
+        'const struct t a[] =\n{\n#if X\n\t"echo",\t1,\n#else  \n\t"echo",\t2,  \n'
+        '#endif\n\t"", 0\n};\nint z;\n'
+    )
+    assert [(line, name) for line, _, name in _names(path)] == [(1, "a"), (10, "z")]

@@ -268,6 +268,13 @@ _MACRO_RETURN_TYPE: Final = re.compile(
 # is the same directive), keeping every width. A line ending in `\` and spaces is
 # left: GCC still reads that as a continuation.
 _DIRECTIVE_TRAILING_SPACE: Final = re.compile(r"^([ \t]*#)([^\n]*?[^\s\\])([ \t]+)$", re.MULTILINE)
+
+
+def _without_directive_trailing_space(text: str) -> str:
+    """`text` with each directive's trailing whitespace moved after its `#`."""
+    return _DIRECTIVE_TRAILING_SPACE.sub(lambda m: m[1] + m[3] + m[2], text)
+
+
 _NAMESPACE_MACRO: Final = re.compile(
     r"\bnamespace\s+[\w:]+\s+([A-Z_][A-Z0-9_]*\s*\([^()\n]*\))(?=\s*\{)"
 )
@@ -833,9 +840,10 @@ class _Rewrite(NamedTuple):
     without_conditionals: str | None = None
     all_top_level: bool = False
     signatures_from_source: bool = False
-    # The file with LF line ends, when it has CRLF ones: what to compare the rewrite
-    # with in place of ast-grep's own parse of the file, which read the CRLF.
-    lf_original: str | None = None
+    # The file as `_baseline_text` gives it, when that differs from the file: what
+    # to compare the rewrite with in place of ast-grep's own parse of the file,
+    # which read the CRLF or the directive's trailing whitespace.
+    baseline: str | None = None
 
 
 def _best_parse(
@@ -885,10 +893,9 @@ def _original_parse(
     raw: tuple[str, list[JsonValue]],
     parse: Callable[[tuple[str, str]], tuple[str, list[JsonValue]]],
 ) -> list[tuple[str, list[JsonValue]]]:
-    """The file's own parse, to weigh a rewrite against: ast-grep's, or for a file
-    with CRLF line ends (which ast-grep read) its parse from LF text; none when
-    that text is the rewrite itself."""
-    if (original := rewrite.lf_original) is None:
+    """The file's own parse, to weigh a rewrite against: ast-grep's, or its parse
+    from `rewrite.baseline` when it has one; none when that is the rewrite itself."""
+    if (original := rewrite.baseline) is None:
         return [raw]
     return [] if original == rewrite.text else [parse((raw[0].lower(), original))]
 
@@ -911,12 +918,25 @@ def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> _Rewr
     A file with CRLF line ends is always re-parsed, from its text with LF ones.
     """
     rewrite = _rewrite_of(path, language, explicit_lang=explicit_lang)
-    if (source := _source(path)) is None or "\r\n" not in source:
+    if (source := _source(path)) is None:
         return rewrite
-    lf = source.replace("\r\n", "\n")
+    if (baseline := _baseline_text(source, language)) == source:
+        return rewrite
     if rewrite is None:
-        return _Rewrite(language.lower(), lf, lf_original=lf)
-    return rewrite._replace(lf_original=lf)
+        return _Rewrite(language.lower(), baseline, baseline=baseline)
+    return rewrite._replace(baseline=baseline)
+
+
+def _baseline_text(source: str, language: str) -> str:
+    """`source` without what only misleads the grammar and means nothing: CRLF line
+    ends, and in C and C++ a directive's trailing whitespace.
+
+    A parse of the file as it is lists more than the rewrite's when the grammar
+    loses a line to such text, and was kept over the rewrite that fixed it
+    (ksh93's `builtins.c`, an `#else ` inside an initializer).
+    """
+    lf = source.replace("\r\n", "\n")
+    return _without_directive_trailing_space(lf) if language in _C_FAMILY else lf
 
 
 def _rewrite_of(path: str, language: str, *, explicit_lang: bool) -> _Rewrite | None:
@@ -1708,7 +1728,7 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     whitespace moved before it, each padded to its own width; for
     C++ also a return type's export macro (`_MACRO_RETURN_TYPE`)."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
-    expanded = _DIRECTIVE_TRAILING_SPACE.sub(lambda m: m[1] + m[3] + m[2], expanded)
+    expanded = _without_directive_trailing_space(expanded)
     if cpp:
         expanded = _MACRO_RETURN_TYPE.sub(_return_type_only, expanded)
     expanded = _NAMESPACE_MACRO.sub(
