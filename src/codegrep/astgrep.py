@@ -466,6 +466,10 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     end = jsonio.get_obj(rng, "end")
     start_line = jsonio.get_int(start, "line") + 1  # ast-grep JSON is 0-indexed
     end_line = jsonio.get_int(end, "line") + 1
+    # A node that takes in its last newline (a Scala indented body) ends at column 0
+    # of the line after it, which holds none of it and may be past the file's end.
+    if jsonio.get_int(end, "column") == 0 and end_line > start_line:
+        end_line -= 1
     name = jsonio.get_str(raw, "name")
     if "\n" in name:
         name = cdecl.one_line(name)

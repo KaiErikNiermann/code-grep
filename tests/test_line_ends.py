@@ -1,4 +1,4 @@
-"""A file outlines the same whatever its line ends."""
+"""A file outlines the same whatever its line ends, and no span runs past its end."""
 
 from __future__ import annotations
 
@@ -54,3 +54,12 @@ def test_haskell_crlf_string_gap_keeps_later_bindings(tmp_path: Path, has_ast_gr
         pytest.skip("ast-grep not installed")
     _, crlf = _both(tmp_path, "gap.hs", CASES["gap.hs"])
     assert [(n, line) for n, _, line, *_ in crlf] == [("f", 1), ("g", 4)]
+
+
+def test_scala_indented_body_ends_on_its_last_line(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    path = tmp_path / "s.scala"
+    path.write_text("object Indented:\n  def body(): Int = 1\n  val x = 2\n")
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [("Indented", 1, 3)]
