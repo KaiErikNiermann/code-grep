@@ -105,6 +105,7 @@ def clear_plugin_caches() -> None:
         astgrep._ext_lang,  # pyright: ignore[reportPrivateUsage]
         astgrep.extension_globs,
         astgrep._outline_args,  # pyright: ignore[reportPrivateUsage]
+        astgrep._own_readers,  # pyright: ignore[reportPrivateUsage]
     ):
         cached.cache_clear()
 

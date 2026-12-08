@@ -20,7 +20,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
-from typing import Final, NamedTuple, Protocol
+from typing import Final, NamedTuple
 
 from codegrep import cdecl, css, gdscript, jsonio, ocaml, order, plugins, ripgrep, svelte
 from codegrep.cachefile import cached_text
@@ -487,18 +487,18 @@ def outline(paths: tuple[str, ...], *, lang: str | None = None) -> tuple[Outline
     """
     check_paths(paths)
     own = (
-        *(o for reader in _OWN_READERS for o in _own_outlines(reader, paths, lang)),
+        *(o for reader in _own_readers() for o in _own_outlines(reader, paths, lang)),
         *_svelte_outlines(paths, lang),
     )
     rest = tuple(p for p in paths if not (Path(p).is_file() and _read_here(p, lang)))
-    if rest and lang not in (*(r.lang for r in _OWN_READERS), svelte.LANG):
+    if rest and lang not in (*(r.lang for r in _own_readers()), svelte.LANG):
         own = (*_astgrep_outlines(rest, lang), *own)
     return order.by_argument(own, paths, lambda _: (0, 0))
 
 
 def _read_here(path: str, lang: str | None) -> bool:
     """Whether a file is outlined by a module of cg's own rather than by ast-grep."""
-    return any(r.is_mine(path, lang) for r in _OWN_READERS) or svelte.is_svelte(path, lang)
+    return any(r.is_mine(path, lang) for r in _own_readers()) or svelte.is_svelte(path, lang)
 
 
 def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]:
@@ -523,34 +523,22 @@ def _astgrep_outlines(paths: tuple[str, ...], lang: str | None) -> list[Outline]
     return outlines
 
 
-class _Outliner(Protocol):
-    def __call__(self, path: str, *, members: bool = True) -> Outline: ...
-
-
-class _OwnReader(NamedTuple):
-    """A language cg outlines with py-tree-sitter because ast-grep has no grammar for it."""
-
-    lang: str
-    extensions: frozenset[str]
-    outline: _Outliner
-
-    def is_mine(self, path: str, lang: str | None) -> bool:
-        """Named with this reader's `--lang`, or, with no `--lang`, one of its extensions."""
-        return (
-            lang == self.lang if lang is not None else Path(path).suffix.lower() in self.extensions
-        )
-
-
 _OWN_READERS: Final = (
-    _OwnReader(gdscript.LANG, gdscript.EXTENSIONS, gdscript.outline),
-    _OwnReader(ocaml.LANG, ocaml.EXTENSIONS, ocaml.outline),
+    plugins.OwnReader(gdscript.LANG, gdscript.EXTENSIONS, gdscript.outline),
+    plugins.OwnReader(ocaml.LANG, ocaml.EXTENSIONS, ocaml.outline),
     # ast-grep parses CSS, for `cg ast`, but has no outline rules for it.
-    _OwnReader(css.LANG, css.EXTENSIONS, css.outline),
+    plugins.OwnReader(css.LANG, css.EXTENSIONS, css.outline),
 )
 
 
+@functools.cache
+def _own_readers() -> tuple[plugins.OwnReader, ...]:
+    """The core's own readers, then those of plugins that outline their files themselves."""
+    return (*_OWN_READERS, *plugins.own_readers())
+
+
 def _own_outlines(
-    reader: _OwnReader, paths: tuple[str, ...], lang: str | None
+    reader: plugins.OwnReader, paths: tuple[str, ...], lang: str | None
 ) -> tuple[Outline, ...]:
     """Outlines of the files among `paths` that `reader` reads instead of ast-grep.
 

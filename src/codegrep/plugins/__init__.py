@@ -9,7 +9,10 @@ or more of these ways:
   (redscript files as Swift);
 - `rewrite`: source text rewritten, line for line, into something that grammar
   parses better before it is outlined (redscript into Swift);
-- `outline_rules`: extra `--outline-rules` files.
+- `outline_rules`: extra `--outline-rules` files;
+- `outliner`: an outline function of the plugin's own, for a language whose
+  files it reads itself (with py-tree-sitter, say) rather than through
+  ast-grep's outline (Lean).
 
 The core (`astgrep`, `search`, `render`) asks this module, never a plugin by
 name. Built-in plugins are listed in `_BUILTIN`; other packages add theirs
@@ -29,11 +32,12 @@ from collections.abc import Callable, Iterator, Mapping
 from importlib.metadata import entry_points
 from pathlib import Path
 from types import MappingProxyType
-from typing import ClassVar, Final, NamedTuple
+from typing import ClassVar, Final, NamedTuple, Protocol
 
 from codegrep import config
 from codegrep.cachefile import cached_text
 from codegrep.jsonio import JsonObject, JsonValue
+from codegrep.models import Outline
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +55,24 @@ class CustomLanguage(NamedTuple):
     extensions: tuple[str, ...]
     # The metavariable prefix, when `$` is not valid in the language.
     expando_char: str | None = None
+
+
+class Outliner(Protocol):
+    def __call__(self, path: str, *, members: bool = True) -> Outline: ...
+
+
+class OwnReader(NamedTuple):
+    """A language cg outlines itself, with py-tree-sitter, instead of through ast-grep."""
+
+    lang: str
+    extensions: frozenset[str]
+    outline: Outliner
+
+    def is_mine(self, path: str, lang: str | None) -> bool:
+        """Named with this reader's `--lang`, or, with no `--lang`, one of its extensions."""
+        return (
+            lang == self.lang if lang is not None else Path(path).suffix.lower() in self.extensions
+        )
 
 
 class SourceRewrite(NamedTuple):
@@ -86,6 +108,10 @@ class LanguagePlugin:
     def outline_rules(self) -> tuple[Path, ...]:
         """Extra outline rule files; only asked when available."""
         return ()
+
+    def outliner(self) -> Outliner | None:
+        """The plugin's own outline function for its files; only asked when available."""
+        return None
 
     def rewrite(self, path: str, ast_grep_language: str, source: str) -> SourceRewrite | None:
         """The text to outline `path` from, when ast-grep's own parse misleads."""
@@ -157,6 +183,16 @@ def outline_rules() -> tuple[Path, ...]:
     # A rule naming a language ast-grep has not loaded makes it reject the file,
     # so only available plugins' rules are passed.
     return tuple(rule for p in _available() for rule in p.outline_rules())
+
+
+def own_readers() -> tuple[OwnReader, ...]:
+    """A reader per language of each available plugin that outlines its files itself."""
+    return tuple(
+        OwnReader(lang, frozenset(e for e, el in p.extensions.items() if el == lang), outline)
+        for p in _available()
+        if (outline := p.outliner()) is not None
+        for lang in dict.fromkeys(p.extensions.values())
+    )
 
 
 def rewrite(path: str, ast_grep_language: str, source_of: SourceReader) -> SourceRewrite | None:
