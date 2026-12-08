@@ -32,6 +32,9 @@ type Style = Literal["braces", "indent", "end"]
 CONTAINERS: Final = frozenset(
     {"class", "struct", "interface", "object", "module", "namespace", "trait", "impl"}
 )
+# What is put in place of the members it covers when found in a body: an enum's
+# body is not read again, but one found in another body comes with its members.
+_PLACED: Final = CONTAINERS | {"enum"}
 # A scope ast-grep lists no members of (a TypeScript namespace) is always read
 # again; any other container only when its body looks like it declares a type.
 _SCOPES: Final = frozenset({"module", "namespace"})
@@ -98,7 +101,7 @@ def _worth_reading(s: Symbol, lines: _Lines, style: Style) -> tuple[int, int] | 
 def _merged(listed: tuple[Symbol, ...], found: list[Symbol], lines: _Lines) -> tuple[Symbol, ...]:
     if not listed:
         return tuple(found)
-    containers = [s for s in found if s.raw_kind in CONTAINERS]
+    containers = [s for s in found if s.raw_kind in _PLACED]
     if not containers:
         return listed
 

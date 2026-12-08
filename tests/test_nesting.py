@@ -135,3 +135,20 @@ class TestBodies:
 )
 def test_nested_hint(body: str, hinted: bool) -> None:
     assert nesting.declares_a_type(body) is hinted
+
+
+def test_an_enum_nested_in_an_annotation_type_keeps_its_members(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From GeckoView's GeckoSessionTestRule.java: the enum's fields were lost
+    # when the annotation type around it was put in place of what it covers.
+    text = (
+        "class Rule {\n  public @interface Setting {\n    enum Key {\n      A, B;\n"
+        "      private final int mKey;\n      Key() { mKey = 1; }\n    }\n"
+        "    @interface List {\n      Setting[] value();\n    }\n  }\n}\n"
+    )
+    tree = _outline(tmp_path, "Rule.java", text)
+    assert (3, "mKey") in tree
+    assert (2, "Key") in tree
