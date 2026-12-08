@@ -54,6 +54,9 @@ rules:
       - pattern: $N.end_point.column
       - pattern: $N.start_point[1]
       - pattern: ($R, $C) = $N.start_point
+      # a node ending at column 0 ended on the row before (svelte.py's snippet span)
+      - pattern: $N.end_point[0] + 1
+      - pattern: $N.end_point.row + 1
     metadata:
       rcp-origin: code-grep rcp run 2026-11-24, duplicate column arithmetic
   # Merged 2026-12-08: tsnode, declarators and search each counted the characters
@@ -70,6 +73,26 @@ rules:
     pattern: len($B.decode(...))
     metadata:
       rcp-origin: code-grep fuzz run 2026-12-08, cg find byte columns
+  # Merged 2026-12-08 (a449349): the shell fallback outline took a range's end
+  # line by hand, without `_parse_symbol`'s column-0 rule.
+  - id: cg-range-end-line-use-span
+    languages: [python]
+    severity: ERROR
+    message: >-
+      An ast-grep range that ends at column 0 ends on the line before. Use
+      `codegrep.astgrep._span`, which gives both lines (2 copies merged).
+    patterns:
+      - pattern-either:
+          - pattern: jsonio.get_int(jsonio.get_obj($R, "end"), "line") + 1
+          - pattern: |
+              $E = jsonio.get_obj($R, "end")
+              ...
+              jsonio.get_int($E, "line") + 1
+      - pattern-not-inside: |
+          def _span(...):
+            ...
+    metadata:
+      rcp-origin: rcp expand run on code-grep 2026-12-09, from a449349
   # Merged 2026-12-09: `_misread_name` had its own regex for C string and
   # character literals beside `_C_NOT_CODE`, which also covers comments.
   - id: cg-c-literal-regex-use-c-not-code

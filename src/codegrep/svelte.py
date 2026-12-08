@@ -19,7 +19,7 @@ from typing import Final, Literal, NamedTuple
 import tree_sitter_svelte
 from tree_sitter import Language, Node, Parser
 
-from codegrep.models import Span, Symbol, SymbolKind
+from codegrep.models import Symbol, SymbolKind
 from codegrep.tsnode import SourceLines
 
 EXTENSIONS: Final = frozenset({".svelte"})
@@ -104,7 +104,7 @@ def _snippet(node: Node, src: SourceLines) -> Symbol:
         name=_text(name),
         kind=SymbolKind.FUNCTION,
         raw_kind="snippet",
-        span=Span(start=node.start_point[0] + 1, end=node.end_point[0] + 1),
+        span=src.span(node),
         signature=_text(start).split("\n", 1)[0].strip(),
         file=src.path,
         name_line=name.start_point.row + 1,

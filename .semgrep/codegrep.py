@@ -21,6 +21,14 @@ col = node.start_point.column
 row, col = node.start_point
 # ok: cg-tree-sitter-column-use-tsnode
 line = node.start_point.row + 1
+# ruleid: cg-tree-sitter-column-use-tsnode
+last = node.end_point[0] + 1
+
+rng = jsonio.get_obj(item, "range")
+# ruleid: cg-range-end-line-use-span
+end_line = jsonio.get_int(jsonio.get_obj(rng, "end"), "line") + 1
+# ok: cg-range-end-line-use-span
+start_line = jsonio.get_int(jsonio.get_obj(rng, "start"), "line") + 1
 
 # ruleid: cg-c-literal-regex-use-c-not-code
 _C_LITERAL = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
