@@ -147,3 +147,25 @@ def test_macro_statement_without_semicolon_before_a_typedef(
         (5, "type", "E"),
         (7, "function", "f"),
     ]
+
+
+def test_macro_argument_is_not_a_field(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From Firefox and slangpy headers: `NS_IMETHOD_(T)` and `SGL_OBJECT(Button)`
+    # inside a class were fields named `T` and `Button`.
+    path = tmp_path / "r.h"
+    path.write_text(
+        "class R {\n"
+        "  NS_IMETHOD_(MozExternalRefCountType) AddRef(void) override {\n"
+        "    return 1;\n"
+        "  }\n"
+        "  SGL_OBJECT(Button)\n"
+        "  int count;\n"
+        "};\n"
+    )
+    assert [(line, name) for line, _, name in _names(path)] == [
+        (1, "R"),
+        (2, "AddRef"),
+        (6, "count"),
+    ]

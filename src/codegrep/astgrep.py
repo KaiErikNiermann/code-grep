@@ -1371,7 +1371,39 @@ def _symbols_of(path: str, language: str, items: list[JsonValue]) -> tuple[Symbo
     # After the later declarators, which a misparsed first one still lists.
     if reserved := _RESERVED.get(language):
         items = _without_reserved_names(items, reserved)
-    return tuple(_parse_symbol(i, path) for i in _named(items))
+    symbols = tuple(_parse_symbol(i, path) for i in _named(items))
+    return _without_macro_arguments(symbols, cached_lines(path)) if reserved else symbols
+
+
+# A name that is the only argument of an all-caps macro call with no `;` after it:
+# `NS_IMETHOD_(T) f()` or a bare `SGL_OBJECT(Button)` line in a class, where
+# tree-sitter-cpp reads `T` and `Button` as fields. `static DEFINE_MUTEX(lock);`
+# does declare `lock`, and keeps it.
+_IN_MACRO_CALL_BEFORE: Final = re.compile(r"\b[A-Z][A-Z0-9_]*\([ \t]*\Z")
+_IN_MACRO_CALL_AFTER: Final = re.compile(r"[ \t]*\)[ \t]*(?:$|[A-Za-z_])")
+_DATA_KINDS: Final = frozenset({SymbolKind.FIELD, SymbolKind.VARIABLE})
+
+
+def _without_macro_arguments(
+    symbols: tuple[Symbol, ...], lines: tuple[str, ...]
+) -> tuple[Symbol, ...]:
+    """`symbols` and their members without a field or variable named by a macro's argument."""
+
+    def argument(s: Symbol) -> bool:
+        text = lines[s.name_line - 1] if 0 < s.name_line <= len(lines) else ""
+        at = s.name_column - 1
+        return (
+            s.kind in _DATA_KINDS
+            and text[at : at + len(s.name)] == s.name
+            and _IN_MACRO_CALL_BEFORE.search(text[:at]) is not None
+            and _IN_MACRO_CALL_AFTER.match(text, at + len(s.name)) is not None
+        )
+
+    return tuple(
+        replace(s, members=_without_macro_arguments(s.members, lines))
+        for s in symbols
+        if not argument(s)
+    )
 
 
 def _outline_from_items(path: str, language: str, items: list[JsonValue]) -> Outline:
