@@ -23,7 +23,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Final, NamedTuple
 
-from codegrep import cdecl, css, gdscript, jsonio, ocaml, order, plugins, ripgrep, svelte
+from codegrep import cdecl, css, gdscript, jsonio, nesting, ocaml, order, plugins, ripgrep, svelte
 from codegrep.cachefile import cache_dir, cached_text
 from codegrep.jsonio import JsonObject, JsonValue
 from codegrep.lines import cached_lines, split_keeping_ends
@@ -606,6 +606,8 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
         path, language, _language_items(path, language, items, items_mode)
     )
     symbols = outline.symbols
+    if not items_mode:
+        symbols = _nested(path, language, symbols, rewritten.text if rewritten else None)
     if rewritten and rewritten.signatures_from_source:
         symbols = _with_source_signatures(symbols)
     # A directory outline lists no members, as ast-grep's own does for a path, but
@@ -1206,7 +1208,29 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
     items = jsonio.get_array(entry, "items")
     if language == "Rust":
         items = _with_module_bodies(path, items)
-    return _outline_from_items(path, language, items)
+    outline = _outline_from_items(path, language, items)
+    return replace(outline, symbols=_nested(path, language, outline.symbols, source))
+
+
+def _nested(
+    path: str, language: str, symbols: tuple[Symbol, ...], text: str | None
+) -> tuple[Symbol, ...]:
+    """`symbols` with the members of nested types filled in (see `nesting`).
+
+    `text` is what the symbols were read from, when that is not the file itself;
+    a rewrite keeps every line and column, so the file's own lines still hold.
+    """
+    if not nesting.supported(language) or (source := text or _source(path)) is None:
+        return symbols
+
+    def outline_text(blanked: str) -> tuple[Symbol, ...]:
+        items = _stdin_items(blanked, language.lower())
+        if js_lang := _JS_FAMILY.get(language):
+            items = _js_family_items(items, blanked.encode(), js_lang)
+        items = _c_family_items(path, language, items)
+        return tuple(_parse_symbol(i, path) for i in _named(items))
+
+    return nesting.nest(symbols, source, language, outline_text)
 
 
 # Every byte but a newline, as a space: blanks text while keeping the byte offsets
