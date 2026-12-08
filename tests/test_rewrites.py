@@ -128,3 +128,22 @@ def test_later_declarators_of_a_misparsed_field_stay(tmp_path: Path, has_ast_gre
     names = [n for _, _, n in _names(path)]
     assert "private" not in names
     assert {"m_B", "m_Atemp"} <= set(names)
+
+
+def test_macro_statement_without_semicolon_before_a_typedef(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From CPython's _tkinter.c: the typedef after `TCL_DECLARE_MUTEX(x)` was a
+    # variable, and another became a function named `TCL_DECLARE_MUTEX`.
+    path = tmp_path / "tk.c"
+    path.write_text(
+        "TCL_DECLARE_MUTEX(call_mutex)\n\ntypedef struct E {\n    int ev;\n} E;\n\nint f(void);\n"
+    )
+    assert _names(path) == [
+        (3, "struct", "E"),
+        (4, "field", "ev"),
+        (5, "type", "E"),
+        (7, "function", "f"),
+    ]

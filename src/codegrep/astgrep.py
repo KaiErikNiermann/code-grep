@@ -236,6 +236,13 @@ _REGION_MACRO_LINE: Final = re.compile(
     r"^[ \t]*(?:[A-Z_][A-Z0-9_]*_(?:BEGIN|END)(?:_[A-Z0-9_]+)?|(?:BEGIN|END)_[A-Z0-9_]+)[ \t]*$",
     re.MULTILINE,
 )
+# A macro statement with no semicolon alone on its line at file scope, then a blank
+# line: CPython's `TCL_DECLARE_MUTEX(call_mutex)`, Firefox's `NS_IMPL_ISUPPORTS(...)`.
+# tree-sitter-c reads it as the start of the declaration after it, so a typedef
+# after one became a variable; it is replaced by `;`, as a region macro line is.
+_BARE_MACRO_STATEMENT: Final = re.compile(
+    r"^[A-Z][A-Z0-9_]*\([^();{}\n]*\)[ \t]*$(?=\n[ \t]*(?:\n|\Z))", re.MULTILINE
+)
 _AFTER_COMMA: Final = re.compile(r",[ \t]*(?://[^\n]*)?\n\s*\Z")
 # A visibility or ABI macro between a namespace's name and its brace
 # (`namespace std _GLIBCXX_VISIBILITY(default) {`, in every libstdc++ header)
@@ -1605,6 +1612,13 @@ def _outline_records(out: str) -> list[JsonValue]:
         raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
 
 
+def _as_semicolon(text: str, m: re.Match[str]) -> str:
+    """A macro line as `;` padded to its width, unless it continues a list (`X,\n`)."""
+    if _AFTER_COMMA.search(text, max(0, m.start() - 200), m.start()):
+        return m[0]
+    return ";".ljust(len(m[0]))
+
+
 def _return_type_only(m: re.Match[str]) -> str:
     start = m.start()
     text = m[0]
@@ -1638,14 +1652,8 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     )
     if not regions:
         return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: _blanked(m[0]), expanded)
-    expanded = _REGION_MACRO_LINE.sub(
-        lambda m: (
-            m[0]
-            if _AFTER_COMMA.search(expanded, max(0, m.start() - 200), m.start())
-            else ";".ljust(len(m[0]))
-        ),
-        expanded,
-    )
+    for line_macro in (_REGION_MACRO_LINE, _BARE_MACRO_STATEMENT):
+        expanded = line_macro.sub(functools.partial(_as_semicolon, expanded), expanded)
     return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: _blanked(m[0]), expanded)
 
 
