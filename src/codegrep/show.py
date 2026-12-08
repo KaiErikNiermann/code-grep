@@ -87,6 +87,18 @@ def _exact(flat: tuple[Symbol, ...], name: str) -> Symbol | None:
     return next((s for s in flat if s.name == name), None)
 
 
+def _by_path(symbols: tuple[Symbol, ...], name: str, prefix: str = "") -> Symbol | None:
+    """Resolve a full dotted path through the nesting: `Outer.Inner.method`, or Lean's
+    `Geometry.Point.origin` for `Point.origin` declared in `namespace Geometry`."""
+    for s in symbols:
+        path = f"{prefix}.{s.name}" if prefix else s.name
+        if path == name:
+            return s
+        if name.startswith(f"{path}.") and (found := _by_path(s.members, name, path)):
+            return found
+    return None
+
+
 def _dotted(outline: Outline, name: str) -> Symbol | None:
     """Resolve `Parent.child` by confirming `child` really is a member of `Parent`."""
     head, _, tail = name.rpartition(".")
@@ -211,15 +223,15 @@ def _definition(outline: Outline, hit: Symbol, src: tuple[str, ...]) -> Symbol:
 def _find_symbol(outline: Outline, name: str, src: tuple[str, ...]) -> Symbol | None:
     """Resolve a symbol by exact name, `Class.method`, `Scope::name`, or a `*` suffix.
 
-    Exact match wins over a dotted path, which wins over a qualified-name
-    suffix, which wins over a prefix match, so `@run` prefers a top-level `run`
+    Exact match wins over a full dotted path, then a `Parent.child` path, then a
+    qualified-name suffix, then a prefix match, so `@run` prefers a top-level `run`
     to `Runner.run_all`. Whichever matches, a declaration whose body is
     elsewhere in the file resolves to that body.
     """
     flat = outline.flat()
     hit = _exact(flat, name)
     if hit is None and "." in name:
-        hit = _dotted(outline, name)
+        hit = _by_path(outline.symbols, name) or _dotted(outline, name)
     if hit is None:
         hit = _qualified(flat, name)
     if hit is None and name.endswith("*"):
