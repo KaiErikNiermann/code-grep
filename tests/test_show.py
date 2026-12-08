@@ -71,6 +71,21 @@ class TestResolve:
         assert exc.symbol is not None
         assert exc.symbol.name == "shout"
 
+    def test_dotted_path_wins_over_a_nested_dotted_name(
+        self, tmp_path: Path, has_ast_grep: bool
+    ) -> None:
+        if not has_ast_grep:
+            pytest.skip("ast-grep not installed")
+        # From OCaml's pr6752_bad.ml: `type Common.msg += ...` inside `M1` is named
+        # `Common.msg`, and that exact name won over module `Common`'s `msg`.
+        path = tmp_path / "m.ml"
+        path.write_text(
+            "module Common = struct\n  type msg = ..\nend\n\n"
+            "module M1 = struct\n  type Common.msg += Reload of string\nend\n"
+        )
+        assert resolve(parse_target(f"{path}@Common.msg")).span.start == 2
+        assert resolve(parse_target(f"{path}@M1.Common.msg")).span.start == 6
+
     def test_rust_resolves_through_the_same_path(self, rs_file: Path, has_ast_grep: bool) -> None:
         if not has_ast_grep:
             pytest.skip("ast-grep not installed")

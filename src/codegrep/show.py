@@ -223,15 +223,18 @@ def _definition(outline: Outline, hit: Symbol, src: tuple[str, ...]) -> Symbol:
 def _find_symbol(outline: Outline, name: str, src: tuple[str, ...]) -> Symbol | None:
     """Resolve a symbol by exact name, `Class.method`, `Scope::name`, or a `*` suffix.
 
-    Exact match wins over a full dotted path, then a `Parent.child` path, then a
-    qualified-name suffix, then a prefix match, so `@run` prefers a top-level `run`
-    to `Runner.run_all`. Whichever matches, a declaration whose body is
-    elsewhere in the file resolves to that body.
+    A full dotted path from the top level wins, then an exact match, then a
+    `Parent.child` path, then a qualified-name suffix, then a prefix match, so
+    `@run` prefers a top-level `run` to `Runner.run_all`, and `@Common.msg` is the
+    `msg` in module `Common`, not an OCaml `type Common.msg += ...` in another
+    module. Whichever matches, a declaration whose body is elsewhere in the file
+    resolves to that body.
     """
     flat = outline.flat()
-    hit = _exact(flat, name)
+    hit = _by_path(outline.symbols, name) if "." in name else None
+    hit = hit or _exact(flat, name)
     if hit is None and "." in name:
-        hit = _by_path(outline.symbols, name) or _dotted(outline, name)
+        hit = _dotted(outline, name)
     if hit is None:
         hit = _qualified(flat, name)
     if hit is None and name.endswith("*"):
