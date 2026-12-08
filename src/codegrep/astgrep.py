@@ -18,7 +18,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
@@ -789,6 +789,9 @@ class _Rewrite(NamedTuple):
     without_conditionals: str | None = None
     all_top_level: bool = False
     signatures_from_source: bool = False
+    # The file with LF line ends, when it has CRLF ones: what to compare the rewrite
+    # with in place of ast-grep's own parse of the file, which read the CRLF.
+    lf_original: str | None = None
 
 
 def _best_parse(
@@ -809,7 +812,7 @@ def _best_parse(
     mode = ["--items", "structure"] if items_mode and rewrite.all_top_level else items_mode
     parse = functools.partial(_reparse, items_mode=mode, language=raw[0])
     language, items = parse((rewrite.lang, rewrite.text))
-    others = [raw]
+    others = _original_parse(rewrite, raw, parse)
     others.extend(
         parse((rewrite.lang, alt))
         for alt in (rewrite.without_regions, rewrite.without_conditionals)
@@ -833,6 +836,19 @@ def _item_count(items: list[JsonValue]) -> int:
     )
 
 
+def _original_parse(
+    rewrite: _Rewrite,
+    raw: tuple[str, list[JsonValue]],
+    parse: Callable[[tuple[str, str]], tuple[str, list[JsonValue]]],
+) -> list[tuple[str, list[JsonValue]]]:
+    """The file's own parse, to weigh a rewrite against: ast-grep's, or for a file
+    with CRLF line ends (which ast-grep read) its parse from LF text; none when
+    that text is the rewrite itself."""
+    if (original := rewrite.lf_original) is None:
+        return [raw]
+    return [] if original == rewrite.text else [parse((raw[0].lower(), original))]
+
+
 def _reparse(
     rewritten: tuple[str, str], items_mode: list[str], language: str
 ) -> tuple[str, list[JsonValue]]:
@@ -848,15 +864,26 @@ def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> _Rewr
     """`(--lang, source)` to re-parse `path` from, when its own text misleads the grammar.
 
     A `--lang` the caller named is kept: only an inferred C is promoted to C++.
+    A file with CRLF line ends is always re-parsed, from its text with LF ones.
     """
+    rewrite = _rewrite_of(path, language, explicit_lang=explicit_lang)
+    if (source := _source(path)) is None or "\r\n" not in source:
+        return rewrite
+    lf = source.replace("\r\n", "\n")
+    if rewrite is None:
+        return _Rewrite(language.lower(), lf, lf_original=lf)
+    return rewrite._replace(lf_original=lf)
+
+
+def _rewrite_of(path: str, language: str, *, explicit_lang: bool) -> _Rewrite | None:
     if c_lang := _C_FAMILY.get(language):
-        source = _source(path)
+        source = _lf_source(path)
         return (
             None
             if source is None
             else _c_rewrite(path, source, c_lang, explicit_lang=explicit_lang)
         )
-    if found := plugins.rewrite(path, language, _source):
+    if found := plugins.rewrite(path, language, _lf_source):
         return _Rewrite(
             found.lang,
             found.text,
@@ -1031,7 +1058,7 @@ def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[Js
     if language not in _C_FAMILY:
         return items
     try:
-        source = Path(path).read_bytes()
+        source = _parsed_bytes(path)
     except OSError:
         return items
     objs = [jsonio.obj(i) for i in items]
@@ -1198,7 +1225,7 @@ def _symbols_of(path: str, language: str, items: list[JsonValue]) -> tuple[Symbo
     items = _c_family_items(path, language, items)
     if language in declarators.LANGUAGES:
         with contextlib.suppress(OSError):
-            items = declarators.with_later_declarators(items, Path(path).read_bytes())
+            items = declarators.with_later_declarators(items, _parsed_bytes(path))
     return tuple(_parse_symbol(i, path) for i in _named(items))
 
 
@@ -1247,7 +1274,7 @@ def _nested(
     `text` is what the symbols were read from, when that is not the file itself;
     a rewrite keeps every line and column, so the file's own lines still hold.
     """
-    if not nesting.supported(language) or (source := text or _source(path)) is None:
+    if not nesting.supported(language) or (source := text or _lf_source(path)) is None:
         return symbols
 
     def outline_text(blanked: str) -> tuple[Symbol, ...]:
@@ -1293,7 +1320,7 @@ def _with_module_bodies(path: str, items: list[JsonValue]) -> list[JsonValue]:
     real file; modules nested in those are expanded the same way, one run per level.
     """
     try:
-        source = Path(path).read_bytes()
+        source = _parsed_bytes(path)
     except OSError:
         return items
     return _expand_modules(items, source)
@@ -1356,6 +1383,22 @@ def _source(file: str) -> str | None:
         return Path(file).read_text(encoding="utf-8", newline="")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def _lf_source(file: str) -> str | None:
+    """`file`'s text with CRLF line ends as LF, the text every ast-grep outline is read from.
+
+    Dropping a `\r` before a newline keeps every line number and column, and
+    grammars misread it: tree-sitter-haskell ends a string at a CRLF string gap,
+    and the C rewrites match up to a `\n`.
+    """
+    source = _source(file)
+    return None if source is None else source.replace("\r\n", "\n")
+
+
+def _parsed_bytes(file: str) -> bytes:
+    """The bytes ast-grep's offsets count in: the file's, with CRLF line ends as LF."""
+    return Path(file).read_bytes().replace(b"\r\n", b"\n")
 
 
 def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:

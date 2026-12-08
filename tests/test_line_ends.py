@@ -1,0 +1,56 @@
+"""A file outlines the same whatever its line ends."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from codegrep import astgrep
+
+pytestmark = pytest.mark.usefixtures("has_ast_grep")
+
+
+def _outline(path: Path) -> list[tuple[str, str, int, int, int, int]]:
+    (o,) = astgrep.outline((str(path),))
+    return [
+        (s.name, s.raw_kind, s.name_line, s.name_column, s.span.start, s.span.end) for s in o.flat()
+    ]
+
+
+def _both(
+    tmp_path: Path, name: str, text: str
+) -> tuple[list[tuple[str, str, int, int, int, int]], ...]:
+    lf, crlf = tmp_path / "lf", tmp_path / "crlf"
+    lf.mkdir()
+    crlf.mkdir()
+    (lf / name).write_bytes(text.encode())
+    (crlf / name).write_bytes(text.replace("\n", "\r\n").encode())
+    return _outline(lf / name), _outline(crlf / name)
+
+
+# Each lost or changed symbols when its lines ended in CRLF.
+CASES = {
+    # tree-sitter-haskell ends a string at a CRLF string gap: everything after went.
+    "gap.hs": 'f = "a \\\n  \\b"\n\ng :: Int\ng = 1\n',
+    # From GTK and audaspace: a region macro on a line ending in `\r` was not
+    # replaced, so the declarations after it parsed as something else.
+    "bindings.h": "G_BEGIN_DECLS\n  GtkBindingSet    *binding_set;\n",
+    "triangle.cpp": "AUD_NAMESPACE_BEGIN\nfloat Triangle::getFrequency() const\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_crlf_outlines_as_lf(tmp_path: Path, name: str, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    lf, crlf = _both(tmp_path, name, CASES[name])
+    assert lf
+    assert crlf == lf
+
+
+def test_haskell_crlf_string_gap_keeps_later_bindings(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    _, crlf = _both(tmp_path, "gap.hs", CASES["gap.hs"])
+    assert [(n, line) for n, _, line, *_ in crlf] == [("f", 1), ("g", 4)]
