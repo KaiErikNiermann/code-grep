@@ -95,3 +95,36 @@ def test_backslash_then_space_stays_a_continuation(tmp_path: Path, has_ast_grep:
     path.write_text("#define M(x) \\  \n  ((x) + 1)\nint g(void);\n")
     # Function-like macros are not listed; `g` stays a function on line 3.
     assert _names(path) == [(3, "function", "g")]
+
+
+def test_no_symbol_is_named_a_reserved_word(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From NetBSD's sh/parser.c: each prototype also listed a variable `union`.
+    path = tmp_path / "parser.c"
+    path.write_text("STATIC union node *list(int);\nSTATIC union node *andor(void);\n")
+    assert _names(path) == [(1, "function", "list"), (2, "function", "andor")]
+
+
+def test_cpp_reserved_words_are_c_names(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # `delete` is a C++ word but a C name (a GTK test's `delete` function).
+    path = tmp_path / "t.c"
+    path.write_text("static void\ndelete (int i)\n{\n}\n")
+    assert _names(path) == [(2, "function", "delete")]
+
+
+def test_later_declarators_of_a_misparsed_field_stay(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From Blender's itasc/Scene.hpp: the macro line made `private` a field, and
+    # the fields declared after the first one are still real.
+    path = tmp_path / "scene.hpp"
+    path.write_text(
+        "class Scene {\n  EIGEN_MAKE_ALIGNED_OPERATOR_NEW\n\nprivate:\n"
+        "    e_matrix m_A,m_B,m_Atemp;\n};\n"
+    )
+    names = [n for _, _, n in _names(path)]
+    assert "private" not in names
+    assert {"m_B", "m_Atemp"} <= set(names)

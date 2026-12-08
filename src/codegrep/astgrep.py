@@ -1077,6 +1077,99 @@ _FORWARD_DECLARATION_END: Final = re.compile(rb"\s*;")
 
 # Items of the `cg-c-typedef` rules, which say `struct` for want of a `type`.
 _TYPEDEF_KINDS: Final = frozenset({"type_definition", "type_identifier", "alias_declaration"})
+# Reserved words no declaration can be named: a symbol named one is a misparse
+# around a macro (`STATIC union node *list(int);` was a variable `union`). C's are
+# C99's: C23 made `bool`, `true` and `typeof` words, which older code declares.
+# C++ adds its own, but not the contextual `override`, `final` or `import`.
+_C_RESERVED: Final = frozenset(
+    [
+        "auto",
+        "break",
+        "case",
+        "char",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extern",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "register",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "struct",
+        "switch",
+        "typedef",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+        "while",
+    ]
+)
+_CPP_RESERVED: Final = _C_RESERVED | frozenset(
+    [
+        "alignas",
+        "alignof",
+        "bool",
+        "catch",
+        "char8_t",
+        "char16_t",
+        "char32_t",
+        "class",
+        "concept",
+        "consteval",
+        "constexpr",
+        "constinit",
+        "const_cast",
+        "co_await",
+        "co_return",
+        "co_yield",
+        "decltype",
+        "delete",
+        "dynamic_cast",
+        "explicit",
+        "false",
+        "friend",
+        "mutable",
+        "namespace",
+        "new",
+        "noexcept",
+        "nullptr",
+        "operator",
+        "private",
+        "protected",
+        "public",
+        "reinterpret_cast",
+        "requires",
+        "static_assert",
+        "static_cast",
+        "template",
+        "this",
+        "thread_local",
+        "throw",
+        "true",
+        "try",
+        "typeid",
+        "typename",
+        "using",
+        "virtual",
+        "wchar_t",
+    ]
+)
+_RESERVED: Final = {"C": _C_RESERVED, "Cpp": _CPP_RESERVED}
 
 
 def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[JsonValue]:
@@ -1101,6 +1194,15 @@ def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[Js
             # A struct found inside a variable's declaration needs the same member fix-ups.
             out.extend(_clean_names(members(i)) for i in (*hidden.get(n, ()), fixed))
     return out
+
+
+def _without_reserved_names(items: list[JsonValue], reserved: frozenset[str]) -> list[JsonValue]:
+    """`items` and their members without those named a reserved word (see `_C_RESERVED`)."""
+    return [
+        {**obj, "members": _without_reserved_names(jsonio.get_array(obj, "members"), reserved)}
+        for obj in map(jsonio.obj, items)
+        if jsonio.get_str(obj, "name") not in reserved
+    ]
 
 
 # `(*cb)`, `(C::* f)`, `(NS_STDCALL C::*f)`: a parenthesised pointer declarator.
@@ -1254,6 +1356,9 @@ def _symbols_of(path: str, language: str, items: list[JsonValue]) -> tuple[Symbo
     if language in declarators.LANGUAGES:
         with contextlib.suppress(OSError):
             items = declarators.with_later_declarators(items, _parsed_bytes(path))
+    # After the later declarators, which a misparsed first one still lists.
+    if reserved := _RESERVED.get(language):
+        items = _without_reserved_names(items, reserved)
     return tuple(_parse_symbol(i, path) for i in _named(items))
 
 
