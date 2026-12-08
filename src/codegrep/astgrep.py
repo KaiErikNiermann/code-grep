@@ -1372,7 +1372,27 @@ def _symbols_of(path: str, language: str, items: list[JsonValue]) -> tuple[Symbo
     if reserved := _RESERVED.get(language):
         items = _without_reserved_names(items, reserved)
     symbols = tuple(_parse_symbol(i, path) for i in _named(items))
-    return _without_macro_arguments(symbols, cached_lines(path)) if reserved else symbols
+    match language:
+        case "C" | "Cpp":
+            return _without_macro_arguments(symbols, cached_lines(path))
+        case "Rust":
+            return _without_impl_restrictions(symbols)
+        case _:
+            return symbols
+
+
+# `pub impl(in crate) trait T {}` (an impl restriction, RFC 3323) parses in
+# tree-sitter-rust as an impl of the type `(in crate)` before the trait.
+_IMPL_RESTRICTION: Final = re.compile(r"\((?:crate|self|super|in\s+[\w:]+)\)")
+
+
+def _without_impl_restrictions(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...]:
+    """`symbols` and their members without an impl named by an impl restriction."""
+    return tuple(
+        replace(s, members=_without_impl_restrictions(s.members))
+        for s in symbols
+        if not _IMPL_RESTRICTION.fullmatch(s.name)
+    )
 
 
 # A name that is the only argument of an all-caps macro call with no `;` after it:

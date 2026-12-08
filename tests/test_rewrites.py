@@ -169,3 +169,20 @@ def test_macro_argument_is_not_a_field(tmp_path: Path, has_ast_grep: bool) -> No
         (2, "AddRef"),
         (6, "count"),
     ]
+
+
+def test_rust_impl_restriction_is_not_an_impl(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # `impl(in crate)` restricts who may implement the trait (RFC 3323); it was
+    # listed as an impl of the type `(in crate)`.
+    path = tmp_path / "r.rs"
+    path.write_text(
+        "pub impl(in crate) trait A {}\nmod m {\n    pub impl(crate) trait B {}\n}\nimpl (u8) {}\n"
+    )
+    assert [(line, name) for line, _, name in _names(path)] == [
+        (1, "A"),
+        (2, "m"),
+        (3, "B"),
+        (5, "u8"),
+    ]
