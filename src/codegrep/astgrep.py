@@ -270,9 +270,19 @@ _MACRO_RETURN_TYPE: Final = re.compile(
 _DIRECTIVE_TRAILING_SPACE: Final = re.compile(r"^([ \t]*#)([^\n]*?[^\s\\])([ \t]+)$", re.MULTILINE)
 
 
+_FINAL_DIRECTIVE: Final = re.compile(r"^[ \t]*#[^\n]*\Z", re.MULTILINE)
+
+
 def _without_directive_trailing_space(text: str) -> str:
-    """`text` with each directive's trailing whitespace moved after its `#`."""
-    return _DIRECTIVE_TRAILING_SPACE.sub(lambda m: m[1] + m[3] + m[2], text)
+    """`text` with each directive's trailing whitespace moved after its `#`, and
+    with a line end after a directive that ends the file.
+
+    A directive ends only at a line end too: in sk_hdr_png.hpp a final
+    `#pragma pop_macro(...)` with none after it lost every function. The `\n`
+    goes after every offset in the file, so it moves none.
+    """
+    text = _DIRECTIVE_TRAILING_SPACE.sub(lambda m: m[1] + m[3] + m[2], text)
+    return text + "\n" if _FINAL_DIRECTIVE.search(text) else text
 
 
 _NAMESPACE_MACRO: Final = re.compile(

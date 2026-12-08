@@ -219,3 +219,13 @@ def test_misparse_of_a_trailing_space_does_not_outweigh_its_fix(
         '#endif\n\t"", 0\n};\nint z;\n'
     )
     assert [(line, name) for line, _, name in _names(path)] == [(1, "a"), (10, "z")]
+
+
+def test_final_directive_without_a_line_end(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From sk_hdr_png.hpp, whose last line is `#pragma pop_macro(...)`: with no
+    # line end after it, an `#ifdef` left open in a body lost every function.
+    path = tmp_path / "p.hpp"
+    path.write_text('bool\nS::f (int x)\n{\n#ifdef X\n\treturn 1;\n}\n\n#pragma pop_macro("X")')
+    assert [(line, name) for line, _, name in _names(path)] == [(2, "S::f")]
