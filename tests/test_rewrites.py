@@ -69,3 +69,29 @@ def test_macro_lines_without_semicolons_are_not_return_types(
         "NS_IMPL_CYCLE_COLLECTING_ADDREF(nsPaper)\nNS_IMPL_CYCLE_COLLECTING_RELEASE(nsPaper)\n\nint nsPaper::Get() { return 0; }\n"
     )
     assert [n for _, _, n in _names(path)] == ["nsPaper::Get"]
+
+
+@pytest.mark.parametrize(
+    "directive",
+    ["#endif  ", "#else\t", "#endif /* X */  ", "#define GUARD_H  ", "#define N -99\t/* c */  "],
+)
+def test_directive_with_trailing_space_keeps_the_next_line(
+    tmp_path: Path, directive: str, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # tree-sitter-c took the line after the directive for its argument, so the
+    # declaration on it was lost (CPython's pycore_warnings.h, Blender's
+    # MEM_RefCounted.h, NetBSD's sh/input.c with trailing whitespace added).
+    path = tmp_path / "d.h"
+    path.write_text(f"{directive}\nextern int f(int *i);\nint g(void);\n")
+    assert _names(path) == [(2, "function", "f"), (3, "function", "g")]
+
+
+def test_backslash_then_space_stays_a_continuation(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    path = tmp_path / "d.h"
+    path.write_text("#define M(x) \\  \n  ((x) + 1)\nint g(void);\n")
+    # Function-like macros are not listed; `g` stays a function on line 3.
+    assert _names(path) == [(3, "function", "g")]

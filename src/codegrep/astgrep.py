@@ -253,6 +253,14 @@ _MACRO_RETURN_TYPE: Final = re.compile(
     r"(?=[ \t]*\n?[ \t]*(?:[*&][ \t]*)*(?![A-Z][A-Z0-9_]*[ \t]*\()[A-Za-z_][\w:~]*[ \t]*\()",
     re.MULTILINE,
 )
+# A directive with whitespace at the end of its line: `#endif  `, `#define NAME  `,
+# `#define N 1 /* c */  `. tree-sitter-c ends a directive with a newline that must
+# follow its last token at once; after whitespace it skips the whitespace and the
+# newline as extras and takes the next line for the directive's argument, and the
+# declaration on it was lost. The whitespace is moved to after the `#` (`#  endif`
+# is the same directive), keeping every width. A line ending in `\` and spaces is
+# left: GCC still reads that as a continuation.
+_DIRECTIVE_TRAILING_SPACE: Final = re.compile(r"^([ \t]*#)([^\n]*?[^\s\\])([ \t]+)$", re.MULTILINE)
 _NAMESPACE_MACRO: Final = re.compile(
     r"\bnamespace\s+[\w:]+\s+([A-Z_][A-Z0-9_]*\s*\([^()\n]*\))(?=\s*\{)"
 )
@@ -1505,9 +1513,11 @@ def _blanked(text: str) -> str:
 def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = False) -> str:
     """`source` with `_STATEMENT_MACROS` expanded, a namespace's visibility macro
     and a local macro declaration's `static` blanked, region macro lines as `;`,
-    and `extern "C"` blanked before a typedef, each padded to its own width; for
+    `extern "C"` blanked before a typedef and a directive's trailing
+    whitespace moved before it, each padded to its own width; for
     C++ also a return type's export macro (`_MACRO_RETURN_TYPE`)."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
+    expanded = _DIRECTIVE_TRAILING_SPACE.sub(lambda m: m[1] + m[3] + m[2], expanded)
     if cpp:
         expanded = _MACRO_RETURN_TYPE.sub(_return_type_only, expanded)
     expanded = _NAMESPACE_MACRO.sub(
