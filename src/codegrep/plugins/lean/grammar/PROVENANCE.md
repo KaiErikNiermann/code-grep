@@ -1,0 +1,5 @@
+Generated parser and external scanner of [tree-sitter-lean4](https://github.com/exercism/tree-sitter-lean4) (MIT, see `LICENSE`), commit [8791a430f01b6bf147fcc87667bb956086786eef](https://github.com/exercism/tree-sitter-lean4/tree/8791a430f01b6bf147fcc87667bb956086786eef) (`tree-sitter generate` 0.25.10, ABI 15). The grammar's name is `lean`, so the library exports `tree_sitter_lean`.
+
+`parser.c` and `tree_sitter/` are generated; `scanner.c` is hand-written and tracks indentation. To update, copy `src/parser.c`, `src/scanner.c` and `src/tree_sitter/` from a newer commit of that repository and change the commit above. `codegrep.plugins.lean` compiles them into a shared library on first use.
+
+Chosen over [Julian/tree-sitter-lean](https://github.com/Julian/tree-sitter-lean) and [fork-svg/tree-sitter-lean](https://github.com/fork-svg/tree-sitter-lean) on 2026-12-08. Parsing each top-level command on its own, it gave the right name for 99.6% of 15,338 declarations in 500 files of Lean 4.35.0's own sources and 99.5% of 14,262 in 500 Mathlib files (Julian's: 96.0% and 98.8%; fork-svg's grammar has no `name` fields). Its `parser.c` is 12 MB, against 47 MB.
