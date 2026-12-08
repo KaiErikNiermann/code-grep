@@ -11,7 +11,7 @@ from dataclasses import replace
 
 from tree_sitter import Node
 
-from codegrep.lines import BOM
+from codegrep.lines import BOM, characters
 from codegrep.models import Outline, Span, Symbol
 
 
@@ -44,7 +44,7 @@ class SourceLines:
         # A byte order mark is no column (see `lines.split_lines`).
         if row == 0 and raw.startswith(BOM):
             raw, col = raw[len(BOM) :], max(0, col - len(BOM))
-        return len(raw[:col].decode("utf-8", errors="replace")) + 1
+        return characters(raw[:col]) + 1
 
 
 def text(node: Node) -> str:

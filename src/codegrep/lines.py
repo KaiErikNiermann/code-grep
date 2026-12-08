@@ -42,6 +42,15 @@ def split_lines(source: bytes) -> tuple[str, ...]:
     return tuple(r.decode("utf-8", errors="replace").removesuffix("\r") for r in raw)
 
 
+def characters(prefix: bytes) -> int:
+    """The characters in `prefix`, the UTF-8 bytes of a line before a column.
+
+    tree-sitter and ripgrep count a column in bytes, ast-grep and editors in
+    characters, so a column after an `é` differed by one between `cg` commands.
+    """
+    return len(prefix.decode("utf-8", errors="replace"))
+
+
 def split_keeping_ends(text: str) -> list[str]:
     """`text` split after each `\n`, every line keeping its ending, as
     `str.splitlines(keepends=True)` would without its extra line breaks."""

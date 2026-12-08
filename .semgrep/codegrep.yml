@@ -56,6 +56,20 @@ rules:
       - pattern: ($R, $C) = $N.start_point
     metadata:
       rcp-origin: code-grep rcp run 2026-11-24, duplicate column arithmetic
+  # Merged 2026-12-08: tsnode, declarators and search each counted the characters
+  # before a byte column by hand, and search did not, so its columns were bytes.
+  - id: cg-byte-column-use-lines-characters
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A column counted in bytes is one past the character column for each
+      multi-byte character before it. Use `codegrep.lines.characters` on the
+      line's bytes before the column (3 copies merged).
+    paths:
+      exclude: [src/codegrep/lines.py]
+    pattern: len($B.decode(...))
+    metadata:
+      rcp-origin: code-grep fuzz run 2026-12-08, cg find byte columns
   # Fixed 2026-11-24 in search._build_args and astgrep's outline and search
   # calls: a file named `-u.py` was read as a flag by rg and ast-grep.
   - id: cg-subprocess-paths-after-double-dash

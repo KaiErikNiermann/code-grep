@@ -9,6 +9,8 @@ enclosing definition and LSP-ready coordinates.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import subprocess
 from collections.abc import Iterator
@@ -18,7 +20,7 @@ from itertools import chain
 from typing import Final, Literal
 
 from codegrep import astgrep, jsonio, order, ripgrep
-from codegrep.lines import cached_lines
+from codegrep.lines import cached_lines, characters
 from codegrep.models import ContextLine, Hit, Outline, Symbol
 from codegrep.paths import check_paths
 from codegrep.tool_exit import check_exit
@@ -132,6 +134,18 @@ def _build_args(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> li
     ]
 
 
+def _line_bytes(data: jsonio.JsonObject) -> bytes:
+    """The bytes of a ripgrep event's line: `text`, or `bytes` (base64) when the
+    line is not valid UTF-8, where `text` is missing and the line printed empty."""
+    lines = jsonio.get_obj(data, "lines")
+    if "text" in lines:
+        return jsonio.get_str(lines, "text").encode("utf-8", "surrogatepass")
+    try:
+        return base64.b64decode(jsonio.get_str(lines, "bytes"))
+    except binascii.Error:
+        return b""
+
+
 def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple[Hit, ...]:
     """Matches from ripgrep, before symbol annotation."""
     check_paths(paths)
@@ -147,16 +161,16 @@ def raw_hits(pattern: str, paths: tuple[str, ...], opts: SearchOptions) -> tuple
     for kind, data in _events(proc.stdout):
         file = jsonio.get_str(jsonio.get_obj(data, "path"), "text")
         line_no = jsonio.get_int(data, "line_number")
-        text = jsonio.get_str(jsonio.get_obj(data, "lines"), "text").rstrip("\n")
+        raw = _line_bytes(data)
+        text = raw.decode("utf-8", errors="replace").rstrip("\n")
         if kind == "context":
             context.setdefault(file, {})[line_no] = text
             continue
         submatches = jsonio.get_array(data, "submatches")
         # rg reports the match offset in bytes from the line start, 0-indexed.
         first = jsonio.obj(submatches[0]) if submatches else {}
-        hits.append(
-            Hit(file=file, line=line_no, column=jsonio.get_int(first, "start") + 1, text=text)
-        )
+        column = characters(raw[: jsonio.get_int(first, "start")]) + 1
+        hits.append(Hit(file=file, line=line_no, column=column, text=text))
     # Judged by the hits, not by stdout: under --json rg prints a well-formed
     # (empty) summary event even when it failed.
     check_exit(proc, "ripgrep", partial=bool(hits))

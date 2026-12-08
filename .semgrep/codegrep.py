@@ -22,6 +22,14 @@ row, col = node.start_point
 # ok: cg-tree-sitter-column-use-tsnode
 line = node.start_point.row + 1
 
+raw = b"x"
+# ruleid: cg-byte-column-use-lines-characters
+col = len(raw[:3].decode("utf-8", errors="replace")) + 1
+# ruleid: cg-byte-column-use-lines-characters
+col = len(raw.decode())
+# ok: cg-byte-column-use-lines-characters
+size = len(raw)
+
 # ruleid: cg-subprocess-paths-after-double-dash
 argv = ["rg", "--json", "pat", *paths]
 # ruleid: cg-subprocess-paths-after-double-dash

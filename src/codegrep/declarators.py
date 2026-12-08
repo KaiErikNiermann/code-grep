@@ -15,6 +15,7 @@ from typing import Final
 
 from codegrep import jsonio
 from codegrep.jsonio import JsonObject, JsonValue
+from codegrep.lines import characters
 
 LANGUAGES: Final = frozenset({"Java", "CSharp", "C", "Cpp", "Go"})
 _DECLARATIONS: Final = frozenset({"field_declaration", "constant_declaration"})
@@ -118,7 +119,7 @@ def _skipped(text: bytes, i: int) -> int:
 
 def _at(member: JsonObject, source: bytes, offset: int, name: str) -> JsonObject:
     line = source.count(b"\n", 0, offset)
-    column = len(source[source.rfind(b"\n", 0, offset) + 1 : offset].decode(errors="replace"))
+    column = characters(source[source.rfind(b"\n", 0, offset) + 1 : offset])
     rng = jsonio.get_obj(member, "range")
     return {
         **member,

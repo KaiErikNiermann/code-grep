@@ -207,6 +207,29 @@ class TestFind:
         )
         assert all(h.column > 1 for h in indented)
 
+    def test_column_counts_characters_as_outline_does(
+        self, tmp_path: Path, has_rg: bool, has_ast_grep: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        _need(has_ast_grep, "ast-grep")
+        # ripgrep's offset counts bytes, so each `é` put the hit one column past
+        # where `cg outline` (and an editor) has the name.
+        path = tmp_path / "u.js"
+        path.write_text('const s = "éé"; const z1 = 1;\n', encoding="utf-8")
+        (hit,) = search.find("z1", (str(path),), SearchOptions(), annotated=False)
+        (o,) = astgrep.outline((str(path),))
+        assert hit.column == next(s.name_column for s in o.symbols if s.name == "z1") == 23
+
+    def test_line_that_is_not_utf8_keeps_its_text_and_column(
+        self, tmp_path: Path, has_rg: bool
+    ) -> None:
+        _need(has_rg, "rg")
+        # ripgrep sends such a line base64-encoded, with no `text`: it printed empty.
+        path = tmp_path / "latin.py"
+        path.write_bytes(b'x = "\xe9\xe9"; z1 = 1\n')
+        (hit,) = search.find("z1", (str(path),), SearchOptions(), annotated=False)
+        assert (hit.column, hit.text) == (11, 'x = "��"; z1 = 1')
+
     def test_fixed_string_does_not_interpret_regex_metacharacters(
         self, tmp_path: Path, has_rg: bool
     ) -> None:
