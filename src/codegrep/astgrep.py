@@ -1024,15 +1024,19 @@ def _c_family_items(path: str, language: str, items: list[JsonValue]) -> list[Js
     objs = [jsonio.obj(i) for i in items]
     hidden = _specifiers_in_variables(objs, source, _C_FAMILY[language])
     out: list[JsonValue] = []
+
+    def members(i: JsonObject) -> JsonObject:
+        return _cpp_members(i, source) if language == "Cpp" else i
+
     for n, item in enumerate(objs):
-        if language == "Cpp":
-            item = _cpp_members(item, source)
-        if (fixed := _c_item(item, source)) is not None:
-            out.extend(_clean_names(i) for i in (*hidden.get(n, ()), fixed))
+        if (fixed := _c_item(members(item), source)) is not None:
+            # A struct found inside a variable's declaration needs the same member fix-ups.
+            out.extend(_clean_names(members(i)) for i in (*hidden.get(n, ()), fixed))
     return out
 
 
-_IDENTIFIER: Final = re.compile(r"[A-Za-z_]\w*")
+# `(*cb)`, `(C::* f)`, `(NS_STDCALL C::*f)`: a parenthesised pointer declarator.
+_POINTER_DECLARATOR: Final = re.compile(r"\([^()]*\*\s*([A-Za-z_]\w*)\s*\)")
 
 
 def _cpp_members(item: JsonObject, source: bytes) -> JsonObject:
@@ -1065,14 +1069,16 @@ def _cpp_method_by_name(member: JsonObject, cls: str) -> JsonObject | None:
 
 
 def _cpp_member(member: JsonObject, source: bytes, cls: str) -> JsonObject:
+    kind, name = jsonio.get_str(member, "symbolType"), jsonio.get_str(member, "name")
+    # A function pointer is a field named by its declarator's identifier: `(*cb)`,
+    # `(_Scanner::* _M_eat)`, and `nsresult (NS_STDCALL C::*scroll)`, which the
+    # default rules take for a constructor along with its return type.
+    if kind in ("method", "constructor") and (pointer := _POINTER_DECLARATOR.search(name)):
+        return {**member, "symbolType": "field", "name": pointer[1]}
     if (method := _cpp_method_by_name(member, cls)) is not None:
         return method
-    kind, name = jsonio.get_str(member, "symbolType"), jsonio.get_str(member, "name")
     if jsonio.get_str(member, "astKind") in _TYPEDEF_KINDS:
         return {**member, "symbolType": "type"}
-    # The last identifier: `(_Scanner::* _M_eat)` is a pointer to a member of `_Scanner`.
-    if kind == "method" and name.startswith("(") and (idents := _IDENTIFIER.findall(name)):
-        return {**member, "symbolType": "field", "name": idents[-1]}
     if kind == "field":
         lo, hi = _byte_range(member)
         called = re.compile(rb"(?<![\w$])" + re.escape(name.encode()) + rb"\s*\(")
