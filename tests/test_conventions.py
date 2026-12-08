@@ -20,7 +20,7 @@ import pytest
 
 from codegrep import astgrep
 from codegrep.diagnostics import PARSERS, parse_all
-from codegrep.plugins import compix
+from codegrep.plugins import compix, lean
 
 # --- languages -----------------------------------------------------------------
 
@@ -48,6 +48,7 @@ SNIPPETS: dict[str, tuple[str, str, str]] = {
     "css": (".css", ".greet { color: red; }\n", ".greet"),
     "bash": (".sh", "greet() {\n  :\n}\n", "greet"),
     "compix": (".cx", "fn greet() {}\n", "greet"),
+    "lean": (".lean", "def greet : Nat := 1\n", "greet"),
     "gdscript": (".gd", "func greet():\n\tpass\n", "greet"),
     "svelte": (".svelte", '<script lang="ts">\nfunction greet() {}\n</script>\n', "greet"),
 }
@@ -65,8 +66,9 @@ def test_every_mapped_language_outlines_a_function(
 ) -> None:
     if not has_ast_grep:
         pytest.skip("ast-grep not installed")
-    if lang == compix.LANG and (why := compix.unavailable_reason()) is not None:
-        pytest.skip(why)
+    for plugin in (compix, lean):
+        if lang == plugin.LANG and (why := plugin.unavailable_reason()) is not None:
+            pytest.skip(why)
     ext, code, name = SNIPPETS[lang]
     path = tmp_path / f"greet{ext}"
     path.write_text(code)

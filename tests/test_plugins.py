@@ -29,14 +29,14 @@ def _names() -> set[str]:
 class TestSettings:
     def test_defaults_enable_every_builtin(self, reload_plugins: Callable[[], None]) -> None:
         reload_plugins()
-        assert _names() == {"compix", "redscript"}
+        assert _names() == {"compix", "lean", "redscript"}
 
     def test_file_disables_a_plugin(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reload_plugins: Callable[[], None]
     ) -> None:
         _write_config(tmp_path, monkeypatch, '[plugins]\ndisabled = ["redscript"]\n')
         reload_plugins()
-        assert _names() == {"compix"}
+        assert _names() == {"compix", "lean"}
 
     def test_environment_adds_to_the_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reload_plugins: Callable[[], None]
@@ -44,7 +44,7 @@ class TestSettings:
         _write_config(tmp_path, monkeypatch, '[plugins]\ndisabled = ["redscript"]\n')
         monkeypatch.setenv(config.DISABLE_PLUGINS_ENV, " compix ,")
         reload_plugins()
-        assert _names() == set()
+        assert _names() == {"lean"}
 
     def test_xdg_config_home_is_the_default_location(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reload_plugins: Callable[[], None]
@@ -53,7 +53,7 @@ class TestSettings:
         (tmp_path / "codegrep" / "config.toml").write_text('[plugins]\ndisabled = ["compix"]\n')
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
         reload_plugins()
-        assert _names() == {"redscript"}
+        assert _names() == {"lean", "redscript"}
 
     @pytest.mark.parametrize(
         ("text", "message"),
@@ -94,7 +94,7 @@ class TestSettings:
         monkeypatch.setenv(config.DISABLE_PLUGINS_ENV, "nosuch")
         reload_plugins()
         with caplog.at_level(logging.WARNING):
-            assert _names() == {"compix", "redscript"}
+            assert _names() == {"compix", "lean", "redscript"}
         assert "nosuch" in caplog.text
 
 
@@ -112,7 +112,7 @@ class TestDisabledPlugin:
     def test_ast_grep_is_no_longer_told_about_it(
         self, monkeypatch: pytest.MonkeyPatch, reload_plugins: Callable[[], None]
     ) -> None:
-        monkeypatch.setenv(config.DISABLE_PLUGINS_ENV, "redscript,compix")
+        monkeypatch.setenv(config.DISABLE_PLUGINS_ENV, "redscript,compix,lean")
         reload_plugins()
         cfg = plugins.ast_grep_config(astgrep._AST_GREP_GLOBS)  # pyright: ignore[reportPrivateUsage]
         text = cfg.path.read_text()

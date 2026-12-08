@@ -1958,8 +1958,8 @@ class TestIssue48Compix:
         monkeypatch.setattr(compix, "unavailable_reason", lambda: "no C compiler")
         # The fixture's teardown clears the caches again before the patch is undone.
         reload_plugins()
-        assert plugins.ast_grep_config().flags == ()
-        assert plugins.outline_rules() == ()
+        assert '"compix"' not in plugins.ast_grep_config().path.read_text()
+        assert compix.OUTLINE_RULES not in plugins.outline_rules()
         py = tmp_path / "a.py"
         py.write_text("def f():\n    pass\n")
         assert _names(_outline(py)) == ["f"]

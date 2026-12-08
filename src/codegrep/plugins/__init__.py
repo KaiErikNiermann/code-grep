@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 ENTRY_POINT_GROUP: Final = "codegrep.plugins"
 
 # Modules holding a module-level `PLUGIN`, imported in this order.
-_BUILTIN: Final = ("codegrep.plugins.compix", "codegrep.plugins.redscript")
+_BUILTIN: Final = ("codegrep.plugins.compix", "codegrep.plugins.lean", "codegrep.plugins.redscript")
 
 
 class CustomLanguage(NamedTuple):

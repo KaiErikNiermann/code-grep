@@ -31,7 +31,7 @@ from codegrep.lines import read_lines
 EXTS = frozenset(
     {".py", ".rs", ".ts", ".tsx", ".js", ".mjs", ".go", ".c", ".h", ".cpp", ".hpp", ".cc"}
     | {".java", ".rb", ".lua", ".kt", ".swift", ".php", ".cs", ".sh", ".svelte", ".gd"}
-    | {".ex", ".scala", ".hs", ".reds", ".script", ".ml", ".mli", ".css"}
+    | {".ex", ".scala", ".hs", ".reds", ".script", ".ml", ".mli", ".css", ".lean"}
 )
 SKIP_PARTS = frozenset(
     {"node_modules", ".git", "target", ".venv", "venv", "dist", "build", ".svelte-kit"}
@@ -75,13 +75,16 @@ def _walk(symbols: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _bracketed_by_design(path: Path, name: str) -> bool:
-    """An OCaml operator binding (`(+++)`), a CSS selector (`[hidden]`, `:is(a, b)`), or a
-    name in `BRACKETED_BY_LANGUAGE`."""
+def _bracketed_by_design(path: Path, name: str, raw_kind: str) -> bool:
+    """An OCaml operator binding (`(+++)`), a CSS selector (`[hidden]`, `:is(a, b)`), a
+    Lean instance without a name, listed by its class (`(F x).Faithful`), or a name in
+    `BRACKETED_BY_LANGUAGE`."""
     ocaml_operator = path.suffix in {".ml", ".mli"} and OCAML_OPERATOR.fullmatch(name) is not None
+    lean_instance = path.suffix == ".lean" and raw_kind == "instance"
     by_language = (form := BRACKETED_BY_LANGUAGE.get(path.suffix)) is not None
     return (
         ocaml_operator
+        or lean_instance
         or path.suffix == ".css"
         or (by_language and form.fullmatch(name) is not None)
     )
@@ -90,7 +93,8 @@ def _bracketed_by_design(path: Path, name: str) -> bool:
 def _symbol_problems(path: Path, s: dict[str, Any], lines: list[str]) -> list[Problem]:
     name, line, col = str(s["name"]), int(s["name_line"]), int(s["name_column"])
     where = f"{path}:{line}:{col} {s['raw_kind']} {name!r}"
-    if "\n" in name or (name[:1] in "({[" and not _bracketed_by_design(path, name)):
+    bracketed = name[:1] in "({[" and not _bracketed_by_design(path, name, str(s["raw_kind"]))
+    if "\n" in name or bracketed:
         return [Problem(path.suffix, "bad-name", where)]
     if name == "exports" and s["raw_kind"] == "module":
         return []  # ast-grep's own name for an `export { ... }` clause
