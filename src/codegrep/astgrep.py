@@ -39,7 +39,7 @@ from codegrep import (
 )
 from codegrep.cachefile import cache_dir, cached_text
 from codegrep.jsonio import JsonObject, JsonValue
-from codegrep.lines import cached_lines, split_keeping_ends
+from codegrep.lines import blank, cached_lines, split_keeping_ends
 from codegrep.models import Hit, Outline, Span, Symbol, SymbolKind
 from codegrep.paths import PathNotFoundError, check_paths
 from codegrep.tool_exit import check_exit
@@ -919,7 +919,7 @@ def _without_inner_conditionals(source: str) -> str:
     """`source` with each conditional group inside a function body reduced to its
     first branch, the rest blanked to its width, continuation lines included."""
     lines = split_keeping_ends(source)
-    blank = {
+    dropped = {
         i
         for group in _conditional_groups(lines)
         if group.depth > 0 and all(_indented_after(lines, end) for _, end in group.directives)
@@ -928,11 +928,9 @@ def _without_inner_conditionals(source: str) -> str:
         for start, end in (group.directives[0], (group.directives[1][0], group.directives[-1][1]))
         for i in range(start, end + 1)
     }
-    if not blank:
+    if not dropped:
         return source
-    return "".join(
-        re.sub(r"[^\r\n]", " ", line) if i in blank else line for i, line in enumerate(lines)
-    )
+    return "".join(blank(line) if i in dropped else line for i, line in enumerate(lines))
 
 
 @dataclass
@@ -953,7 +951,7 @@ def _conditional_groups(lines: list[str]) -> list[_Conditional]:
     and in the first branch of each group, the one the rewrite keeps, so two
     branches that each open `if (...) {` do not leave every later depth one off.
     """
-    code = _C_NOT_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), "".join(lines))
+    code = _C_NOT_CODE.sub(lambda m: blank(m[0]), "".join(lines))
     code_lines = split_keeping_ends(code)
     groups: list[_Conditional] = []
     stack: list[_Conditional] = []
@@ -1475,7 +1473,7 @@ def _blanked(text: str) -> str:
     """`text` as spaces, its newlines kept: `\\s` in a pattern can cross a line, and
     a rewrite must keep every line where it was (`extern "C"` before a blank line
     and a typedef moved the rest of a file two lines up)."""
-    return re.sub(r"[^\n]", " ", text)
+    return blank(text)
 
 
 def _without_statement_macros(source: str, *, regions: bool = True) -> str:

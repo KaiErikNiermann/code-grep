@@ -19,6 +19,25 @@ rules:
       - pattern: $P.read_bytes(...).decode(...).splitlines(...)
     metadata:
       rcp-origin: code-grep rcp run 2026-11-24, form-feed line shift
+  # Merged 2026-12-08: nesting._only, astgrep._blanked, _conditional_groups and
+  # _without_inner_conditionals each blanked a character to one space, which
+  # moved every later byte offset after a BOM or an accented letter.
+  - id: cg-blank-text-use-lines-blank
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Blanking a character to one space changes the byte offsets ast-grep reports
+      for a non-ASCII file. Use `codegrep.lines.blank`, which keeps one space per
+      UTF-8 byte (4 copies merged).
+    paths:
+      exclude: [src/codegrep/lines.py]
+    pattern-either:
+      - pattern: re.sub(r"[^\n]", " ", $T)
+      - pattern: re.sub(r"[^\r\n]", " ", $T)
+      - pattern: |
+          [$C if $C == "\n" else " " for $C in $S]
+    metadata:
+      rcp-origin: code-grep fuzz run 2026-12-08, BOM offset shift
   # Merged 2026-11-24: gdscript.py and svelte.py each turned tree-sitter's byte
   # column into a character column by hand.
   - id: cg-tree-sitter-column-use-tsnode

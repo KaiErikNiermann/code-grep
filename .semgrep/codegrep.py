@@ -1,4 +1,5 @@
 # Planted cases for .semgrep/codegrep.yml; `semgrep --test .semgrep` checks them.
+import re
 from pathlib import Path
 
 path = Path("x")
@@ -60,3 +61,11 @@ from codegrep.plugins.redscript import as_swift  # noqa: F401 -- planted rule-te
 import codegrep.plugins.compix  # noqa: F401 -- planted rule-test import
 # ok: cg-core-imports-no-plugin
 from codegrep import plugins  # noqa: F401 -- planted rule-test import
+
+text = "x"
+# ruleid: cg-blank-text-use-lines-blank
+blanked = re.sub(r"[^\n]", " ", text)
+# ruleid: cg-blank-text-use-lines-blank
+blanked = [c if c == "\n" else " " for c in text]
+# ok: cg-blank-text-use-lines-blank
+squeezed = re.sub(r"\s+", " ", text)

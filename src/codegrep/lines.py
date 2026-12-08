@@ -44,3 +44,16 @@ def cached_lines(file: str) -> tuple[str, ...]:
         return read_lines(file)
     except OSError:
         return ()
+
+
+def blank(text: str) -> str:
+    """`text` with every character but `\\r` and `\\n` as spaces, one per UTF-8 byte.
+
+    A rewrite parsed in place of a file must keep its lines and its byte offsets,
+    which the passes that read the file's bytes at ast-grep's offsets rely on: a
+    BOM or an `é` blanked to one space moved every later offset, and names
+    declared after the first were read short (`fa` for `far`).
+    """
+    return "".join(
+        c if c in "\r\n" else " " * len(c.encode("utf-8", "surrogatepass")) for c in text
+    )

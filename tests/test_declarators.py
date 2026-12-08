@@ -58,3 +58,21 @@ def test_swift_protocol_properties_are_listed(tmp_path: Path, has_ast_grep: bool
         pytest.skip("ast-grep not installed")
     text = "protocol P {\n    func a()\n    var b: Int { get }\n}\n"
     assert _members(tmp_path, "p.swift", text) == [(2, 10, "a"), (3, 9, "b")]
+
+
+@pytest.mark.parametrize("head", ["\N{BYTE ORDER MARK}", "// Café — ñ\n"])
+def test_nested_declarators_after_non_ascii_text(
+    tmp_path: Path, head: str, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From a Unity script with a BOM: the nested type is re-read with the text
+    # around it blanked, and a character blanked to one space moved the offsets
+    # the later names are read at, so `far` came out as `fa` and `z` went.
+    path = tmp_path / "C.cs"
+    path.write_text(
+        f"{head}class C\n{{\n\tpublic struct D\n\t{{\n\t\tpublic float x, y, z;\n\t\tpublic float near, far;\n\t}}\n}}\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    (d,) = o.symbols[0].members
+    assert [m.name for m in d.members] == ["x", "y", "z", "near", "far"]

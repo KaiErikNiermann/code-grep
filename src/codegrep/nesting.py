@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Final, Literal
 
+from codegrep.lines import blank
 from codegrep.models import Symbol
 
 type Outliner = Callable[[str], tuple[Symbol, ...]]
@@ -198,8 +199,8 @@ def _end_body(text: str, start: int, end: int) -> tuple[int, int] | None:
 
 
 def _only(source: str, ranges: Iterable[tuple[int, int]]) -> str:
-    """`source` with every character outside `ranges` but newlines made a space."""
-    kept = [c if c == "\n" else " " for c in source]
+    """`source` with everything outside `ranges` blanked, as `lines.blank` does."""
+    kept = [blank(c) for c in source]
     for lo, hi in ranges:
         kept[lo:hi] = source[lo:hi]
     return "".join(kept)
