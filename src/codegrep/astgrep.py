@@ -1403,19 +1403,26 @@ def _outline_records(out: str) -> list[JsonValue]:
         raise RuntimeError(f"could not parse ast-grep outline JSON: {exc}") from exc
 
 
+def _blanked(text: str) -> str:
+    """`text` as spaces, its newlines kept: `\\s` in a pattern can cross a line, and
+    a rewrite must keep every line where it was (`extern "C"` before a blank line
+    and a typedef moved the rest of a file two lines up)."""
+    return re.sub(r"[^\n]", " ", text)
+
+
 def _without_statement_macros(source: str, *, regions: bool = True) -> str:
     """`source` with `_STATEMENT_MACROS` expanded, a namespace's visibility macro
     and a local macro declaration's `static` blanked, region macro lines as `;`,
     and `extern "C"` blanked before a typedef, each padded to its own width."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
     expanded = _NAMESPACE_MACRO.sub(
-        lambda m: m[0][: m.start(1) - m.start()] + " " * len(m[1]), expanded
+        lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )
     expanded = _STATIC_MACRO_DECLARATION.sub(
-        lambda m: m[0][: m.start(1) - m.start()] + " " * len(m[1]), expanded
+        lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )
     if not regions:
-        return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: " " * len(m[0]), expanded)
+        return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: _blanked(m[0]), expanded)
     expanded = _REGION_MACRO_LINE.sub(
         lambda m: (
             m[0]
@@ -1424,7 +1431,7 @@ def _without_statement_macros(source: str, *, regions: bool = True) -> str:
         ),
         expanded,
     )
-    return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: " " * len(m[0]), expanded)
+    return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: _blanked(m[0]), expanded)
 
 
 def outline_of(file: str) -> Outline | None:
