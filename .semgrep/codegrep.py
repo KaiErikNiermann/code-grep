@@ -1,12 +1,16 @@
 # Planted cases for .semgrep/codegrep.yml; `semgrep --test .semgrep` checks them.
 import re
 from pathlib import Path
+from typing import Final
+
+from codegrep import jsonio
 
 path = Path("x")
 node = object()
 paths = ("a",)
 dirs = ("b",)
 flags = ("-q",)
+item = jsonio.get_obj({}, "x")
 
 # ruleid: cg-source-lines-use-lines-module
 a = path.read_text(errors="replace").splitlines()
