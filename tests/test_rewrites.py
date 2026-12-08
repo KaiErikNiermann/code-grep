@@ -186,3 +186,21 @@ def test_rust_impl_restriction_is_not_an_impl(tmp_path: Path, has_ast_grep: bool
         (3, "B"),
         (5, "u8"),
     ]
+
+
+def test_word_in_a_string_is_not_an_enumerator(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From curl.h: tree-sitter-c's recovery from `7.18.0` named an enumerator from
+    # the string after it, and only when the line had no trailing space.
+    path = tmp_path / "curl.h"
+    path.write_text(
+        "typedef enum {\n"
+        "  CURLOPTDEPRECATED(CURLOPT_IOCTLFUNCTION, CURLOPTTYPE_FUNCTIONPOINT, 130,\n"
+        '                    7.18.0, "Use CURLOPT_SEEKFUNCTION"),\n'
+        "  CURLOPT_LASTENTRY\n"
+        "} CURLoption;\n"
+    )
+    names = [name for _, _, name in _names(path)]
+    assert "CURLOPT_SEEKFUNCTION" not in names
+    assert names[-1] == "CURLOPT_LASTENTRY"

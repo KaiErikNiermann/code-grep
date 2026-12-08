@@ -1374,7 +1374,7 @@ def _symbols_of(path: str, language: str, items: list[JsonValue]) -> tuple[Symbo
     symbols = tuple(_parse_symbol(i, path) for i in _named(items))
     match language:
         case "C" | "Cpp":
-            return _without_macro_arguments(symbols, cached_lines(path))
+            return _without_misread_names(symbols, cached_lines(path))
         case "Rust":
             return _without_impl_restrictions(symbols)
         case _:
@@ -1402,27 +1402,35 @@ def _without_impl_restrictions(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...
 _IN_MACRO_CALL_BEFORE: Final = re.compile(r"\b[A-Z][A-Z0-9_]*\([ \t]*\Z")
 _IN_MACRO_CALL_AFTER: Final = re.compile(r"[ \t]*\)[ \t]*(?:$|[A-Za-z_])")
 _DATA_KINDS: Final = frozenset({SymbolKind.FIELD, SymbolKind.VARIABLE})
+# A string or character literal on one line. tree-sitter's error recovery names
+# an enumerator from a word inside one: `X(A, 7.18.0, "Use B"),` lists `B`.
+_C_LITERAL: Final = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
 
 
-def _without_macro_arguments(
+def _misread_name(s: Symbol, lines: tuple[str, ...]) -> bool:
+    """Whether `s` is a C or C++ name no declaration gives: a macro's argument or
+    a word in a literal."""
+    text = lines[s.name_line - 1] if 0 < s.name_line <= len(lines) else ""
+    at = s.name_column - 1
+    if text[at : at + len(s.name)] != s.name:
+        return False
+    if any(m.start() < at < m.end() for m in _C_LITERAL.finditer(text)):
+        return True
+    return (
+        s.kind in _DATA_KINDS
+        and _IN_MACRO_CALL_BEFORE.search(text[:at]) is not None
+        and _IN_MACRO_CALL_AFTER.match(text, at + len(s.name)) is not None
+    )
+
+
+def _without_misread_names(
     symbols: tuple[Symbol, ...], lines: tuple[str, ...]
 ) -> tuple[Symbol, ...]:
-    """`symbols` and their members without a field or variable named by a macro's argument."""
-
-    def argument(s: Symbol) -> bool:
-        text = lines[s.name_line - 1] if 0 < s.name_line <= len(lines) else ""
-        at = s.name_column - 1
-        return (
-            s.kind in _DATA_KINDS
-            and text[at : at + len(s.name)] == s.name
-            and _IN_MACRO_CALL_BEFORE.search(text[:at]) is not None
-            and _IN_MACRO_CALL_AFTER.match(text, at + len(s.name)) is not None
-        )
-
+    """`symbols` and their members without the names `_misread_name` rejects."""
     return tuple(
-        replace(s, members=_without_macro_arguments(s.members, lines))
+        replace(s, members=_without_misread_names(s.members, lines))
         for s in symbols
-        if not argument(s)
+        if not _misread_name(s, lines)
     )
 
 
