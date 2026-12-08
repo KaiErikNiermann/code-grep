@@ -492,16 +492,25 @@ def _name_matches(file: str, span: Span, name: str) -> Iterator[tuple[int, re.Ma
     )
 
 
+def _span(rng: JsonObject) -> Span:
+    """The 1-indexed lines of ast-grep's 0-indexed `range`.
+
+    A node that takes in its last newline (a Scala indented body, a shell function
+    tree-sitter-bash runs to the end of the file) ends at column 0 of the line after
+    it, which holds none of it and may be past the file's end.
+    """
+    start_line = jsonio.get_int(jsonio.get_obj(rng, "start"), "line") + 1
+    end = jsonio.get_obj(rng, "end")
+    end_line = jsonio.get_int(end, "line") + 1
+    if jsonio.get_int(end, "column") == 0 and end_line > start_line:
+        end_line -= 1
+    return Span(start=start_line, end=max(end_line, start_line))
+
+
 def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     rng = jsonio.get_obj(raw, "range")
     start = jsonio.get_obj(rng, "start")
-    end = jsonio.get_obj(rng, "end")
-    start_line = jsonio.get_int(start, "line") + 1  # ast-grep JSON is 0-indexed
-    end_line = jsonio.get_int(end, "line") + 1
-    # A node that takes in its last newline (a Scala indented body) ends at column 0
-    # of the line after it, which holds none of it and may be past the file's end.
-    if jsonio.get_int(end, "column") == 0 and end_line > start_line:
-        end_line -= 1
+    span = _span(rng)
     name = jsonio.get_str(raw, "name")
     if "\n" in name:
         name = cdecl.one_line(name)
@@ -510,7 +519,6 @@ def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     raw_kind = jsonio.get_str(raw, "symbolType", "other")
     # ast-grep allows no `type` symbol type; the Scala and Haskell rules use this.
     raw_kind = "type" if raw_kind == "typeParameter" else raw_kind
-    span = Span(start=start_line, end=max(end_line, start_line))
     name_line, name_column = _name_position(file, span, name, jsonio.get_int(start, "column"))
     return Symbol(
         name=name,
@@ -1623,9 +1631,8 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
             continue
         rng = jsonio.get_obj(m, "range")
         start = jsonio.get_obj(rng, "start")
-        start_line = jsonio.get_int(start, "line") + 1
-        end_line = jsonio.get_int(jsonio.get_obj(rng, "end"), "line") + 1
-        span = Span(start=start_line, end=max(end_line, start_line))
+        span = _span(rng)
+        start_line = span.start
         name_line, name_column = _name_position(
             file, span, name[1], jsonio.get_int(start, "column")
         )

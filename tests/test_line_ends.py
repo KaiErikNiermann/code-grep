@@ -69,6 +69,19 @@ def test_scala_indented_body_ends_on_its_last_line(tmp_path: Path, has_ast_grep:
     assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [("Indented", 1, 3)]
 
 
+def test_shell_function_run_to_the_end_ends_in_the_file(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # tree-sitter-bash reads `((cmd) || (cmd))` as arithmetic and runs `f` to the
+    # end of the file, column 0 of line 8 in a 7-line file: its span ended at 8.
+    path = tmp_path / "h.sh"
+    path.write_text(
+        'f () {\n    ((dune build "$@" > .#o 2>&1) || (echo e)) &\n}\n\ng () {\n    x\n}\n'
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [("f", 1, 7), ("g", 5, 7)]
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [
