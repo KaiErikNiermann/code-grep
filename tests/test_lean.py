@@ -57,6 +57,24 @@ class TestSplit:
             b"/-- doc -/\n@[simp]\ntheorem t : True := trivial\n",
         ]
 
+    def test_an_attribute_line_with_a_comment_stays_with_its_declaration(self) -> None:
+        # String/Basic.lean: `@[inline] -- for the defeq ...` stayed in the command
+        # before it, with the doc comment above it.
+        src = b"def a := 1\n/-- doc -/\n@[inline] -- why\ndef b := 2\n"
+        assert _texts(src) == [b"def a := 1\n", b"/-- doc -/\n@[inline] -- why\ndef b := 2\n"]
+
+    def test_core_option_and_explanation_commands_start_commands(self) -> None:
+        src = (
+            b"def a := 1\nregister_builtin_option pp.x : Bool := {\n  defValue := false\n}\n"
+            b"register_error_explanation lean.y {\n}\ndocs_to_verso LE.opposite\n"
+        )
+        assert _first_lines(src) == [
+            b"def a := 1",
+            b"register_builtin_option pp.x : Bool := {",
+            b"register_error_explanation lean.y {",
+            b"docs_to_verso LE.opposite",
+        ]
+
     def test_a_doc_comment_before_a_constructor_starts_nothing(self) -> None:
         src = b"inductive T\n/-- one -/\n| a\n/-- two -/\n| b\ndef x := 1\n"
         assert _first_lines(src) == [b"inductive T", b"def x := 1"]

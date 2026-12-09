@@ -96,6 +96,12 @@ _COMMAND_WORDS: Final = [
     "assert_not_exists",
     "library_note",
     "register_option",
+    "register_builtin_option",
+    "register_error_explanation",
+    "deprecated_syntax",
+    "binder_predicate",
+    "declare_config_elab",
+    "docs_to_verso",
     "simproc",
     "builtin_simproc",
     "dsimproc",
@@ -195,11 +201,13 @@ class _Splitter:
 
 
 def _is_attribute_only(line: bytes) -> bool:
-    """An attribute list with nothing after it on its line, or one that goes on past it."""
+    """An attribute list with nothing but a line comment after it on its line, or one
+    that goes on past it."""
     if not line.startswith(b"@["):
         return False
     scan = _scan(line, start=1, until_closed=True)
-    return not scan.closed or not line[scan.end :].strip()
+    rest = line[scan.end :].strip()
+    return not scan.closed or not rest or rest.startswith(b"--")
 
 
 class _Scan(NamedTuple):
