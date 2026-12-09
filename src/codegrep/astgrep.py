@@ -974,15 +974,28 @@ def _rewritten_source(path: str, language: str, *, explicit_lang: bool) -> _Rewr
     return rewrite._replace(baseline=baseline)
 
 
+# An escaped Haskell char literal (`'\n'`, `'\''`, `'\x41'`). tree-sitter-haskell's
+# `char` token is `'\\[^ ]*'` (grammar/literal.js, master 97288e5): it runs over
+# newlines to the next `'`, so `char '\n')`, a blank line and `spnl' :: ...` were
+# one literal, and pandoc's `spnl` spanned the 86 lines after it. Each one is read
+# as `'x'` padded with spaces to its width.
+_HASKELL_ESCAPED_CHAR: Final = re.compile(
+    r"(?<![\w'])'\\(?:[abfnrtv\\\"'&]|\^[@-_]|[0-9]+|x[0-9A-Fa-f]+|o[0-7]+|[A-Z][A-Z0-9]{1,2})'"
+)
+
+
 def _baseline_text(source: str, language: str) -> str:
     """`source` without what only misleads the grammar and means nothing: CRLF line
-    ends, and in C and C++ a directive's trailing whitespace.
+    ends, in C and C++ a directive's trailing whitespace, and in Haskell an
+    escaped char literal's escape.
 
     A parse of the file as it is lists more than the rewrite's when the grammar
     loses a line to such text, and was kept over the rewrite that fixed it
     (ksh93's `builtins.c`, an `#else ` inside an initializer).
     """
     lf = source.replace("\r\n", "\n")
+    if language == "Haskell":
+        return _HASKELL_ESCAPED_CHAR.sub(lambda m: "'x'".ljust(len(m[0])), lf)
     return _without_directive_trailing_space(lf) if language in _C_FAMILY else lf
 
 

@@ -271,3 +271,19 @@ def test_header_with_a_reference_parameter_is_cpp(tmp_path: Path, has_ast_grep: 
     (o,) = astgrep.outline((str(path),))
     assert o.language == "Cpp"
     assert [s.name for s in o.symbols] == ["save_dds", "save_dds_buffer"]
+
+
+def test_haskell_escaped_char_ends_at_its_quote(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # tree-sitter-haskell's `'\\[^ ]*'` ran `'\n'` on to the `'` of `b'`: pandoc's
+    # `spnl` took in the 86 lines after it.
+    path = tmp_path / "M.hs"
+    path.write_text("a = f '\\n'\n\nb' :: Int\nb' = 2\n\nc = '\\''\n\nd' = 3\n")
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [
+        ("a", 1, 1),
+        ("b'", 3, 4),
+        ("c", 6, 6),
+        ("d'", 8, 8),
+    ]
