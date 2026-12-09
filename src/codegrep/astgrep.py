@@ -404,10 +404,15 @@ _CPP_SOURCE_SUFFIXES: Final = (".cpp", ".cc", ".cxx", ".c++")
 _C_NOT_CODE: Final = re.compile(
     r"/\*.*?\*/|//[^\n]*+|\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\\\n]|\\.)*+'", re.DOTALL
 )
+# A C23 attribute, `[[gnu::unused]]`, whose `::` is no sign of C++.
+_C_ATTRIBUTE: Final = re.compile(r"\[\[[^\[\]\n]*+\]\]")
 _CPP_ONLY_SYNTAX: Final = re.compile(
     r"^[^\S\n]*+(?:namespace\b|template[^\S\n]*+<|(?:public|private|protected)[^\S\n]*+:"
     r"|using[^\S\n]++namespace\b|\#[^\S\n]*+include[^\S\n]*+<[a-z_]++>)"
-    r"|\benum[^\S\n]++(?:class|struct)\b|\bclass[^\S\n]++[A-Za-z_]\w*+[^;\n()]*?[:{]|\bstd::"
+    r"|\benum[^\S\n]++(?:class|struct)\b|\bclass[^\S\n]++[A-Za-z_]\w*+[^;\n()]*?[:{]"
+    # a qualified name, `google::protobuf::MessageLite`: C has no `::` but in a
+    # C23 attribute, `[[gnu::unused]]`, and attributes are dropped before this.
+    r"|\b[A-Za-z_]\w*+::(?:[A-Za-z_~]|operator\b)"
     # a reference parameter, `const String &p_path,` (Godot's headers)
     r"|\bconst[^\S\n]++[A-Za-z_][\w:]*+(?:[^\S\n]*+<[^;{}()\n]*+>)?[^\S\n]*+&[^\S\n]*+[A-Za-z_]\w*+[^\S\n]*+[,)=]"
     # a declaration of a template type, `HashMap<uint32_t, Vector<T>> glyph_map;`
@@ -1298,7 +1303,8 @@ def _is_cpp_header(path: str, source: str) -> bool:
         return False
     if any(file.with_suffix(s).is_file() for s in _CPP_SOURCE_SUFFIXES):
         return True
-    return _CPP_ONLY_SYNTAX.search(_C_NOT_CODE.sub("", source)) is not None
+    code = _C_ATTRIBUTE.sub("", _C_NOT_CODE.sub("", source))
+    return _CPP_ONLY_SYNTAX.search(code) is not None
 
 
 def _with_source_signatures(symbols: tuple[Symbol, ...]) -> tuple[Symbol, ...]:

@@ -275,6 +275,35 @@ def test_header_with_a_reference_parameter_is_cpp(tmp_path: Path, has_ast_grep: 
     assert [s.name for s in o.symbols] == ["save_dds", "save_dds_buffer"]
 
 
+@pytest.mark.parametrize(
+    ("text", "language", "names"),
+    [
+        # protobuf's rust/cpp_kernel/debug.h away from its .cc: read as C, the
+        # function became a variable named after its parameter.
+        (
+            'extern "C" {\n\n'
+            "google::protobuf::rust::RustStringRawParts proto2_rust_utf8_debug_string(\n"
+            "    const google::protobuf::MessageLite* msg);\n\n"
+            '}  // extern "C"\n',
+            "Cpp",
+            ["proto2_rust_utf8_debug_string"],
+        ),
+        # A C23 attribute's `::` is C.
+        ("[[gnu::unused]] static int f(int a);\nstruct S { int x; };\n", "C", ["f", "S"]),
+    ],
+)
+def test_header_with_a_qualified_name_is_cpp(
+    tmp_path: Path, has_ast_grep: bool, text: str, language: str, names: list[str]
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    path = tmp_path / "debug.h"
+    path.write_text(text)
+    (o,) = astgrep.outline((str(path),))
+    assert o.language == language
+    assert [s.name for s in o.symbols] == names
+
+
 def test_haskell_escaped_char_ends_at_its_quote(tmp_path: Path, has_ast_grep: bool) -> None:
     if not has_ast_grep:
         pytest.skip("ast-grep not installed")
