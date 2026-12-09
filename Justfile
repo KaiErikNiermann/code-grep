@@ -127,6 +127,11 @@ sweep root per_ext="30" seed="7":
 fuzz root per_ext="30" seed="7":
     poetry run python -m scripts.query_fuzz "{{ root }}" "{{ per_ext }}" "{{ seed }}"
 
+# Outline a tree into a dump, compare two dumps, or re-outline what changed (see scripts/outline_diff.py)
+[positional-arguments]
+outline-diff *args:
+    poetry run python -m scripts.outline_diff "$@"
+
 # The full static-analysis gauntlet (rcp) over this repository
 [positional-arguments]
 gauntlet *flags:
