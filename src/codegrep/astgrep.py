@@ -243,6 +243,20 @@ _REGION_MACRO_LINE: Final = re.compile(
 _BARE_MACRO_STATEMENT: Final = re.compile(
     r"^[A-Z][A-Z0-9_]*\([^();{}\n]*\)[ \t]*$(?=\n[ \t]*(?:\n|\Z))", re.MULTILINE
 )
+# A macro call statement at file scope, from column 0 to its `);`: abseil's
+# `ABSL_FLAG(std::string, name, "\\r\\n", "help");`. Its arguments are no
+# expression tree-sitter-cpp can read (a type, `{}`), and in usage_test.cc its
+# recovery took every declaration after it. It is replaced by `;`, the newlines
+# in it kept. Arguments may hold strings, characters, and one level of `()` or
+# `{}`; a `{` that would start a body is never inside, so a definition such as
+# `TEST(A, B) {` never matches.
+_FILE_SCOPE_MACRO_CALL: Final = re.compile(
+    r"^[A-Z][A-Z0-9_]*+\("
+    r"(?:[^()\"'{};]|\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\\\n]|\\.)*+'"
+    r"|\([^()\"';{}]*+\)|\{[^{}\"';]*+\})*+"
+    r"\);[ \t]*+$",
+    re.MULTILINE,
+)
 # An attribute macro called with no arguments alone on its line, before what it
 # annotates: abseil's and protobuf's `ABSL_DEPRECATE_AND_INLINE()` between
 # `template <typename T>` and the declaration. It read as a function declarator,
@@ -1999,6 +2013,7 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     )
     if not regions:
         return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: _blanked(m[0]), expanded)
+    expanded = _FILE_SCOPE_MACRO_CALL.sub(lambda m: ";" + _blanked(m[0][1:]), expanded)
     for line_macro in (_REGION_MACRO_LINE, _BARE_MACRO_STATEMENT):
         expanded = line_macro.sub(functools.partial(_as_semicolon, expanded), expanded)
     return _LINKAGE_BEFORE_TYPEDEF.sub(lambda m: _blanked(m[0]), expanded)

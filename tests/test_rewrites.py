@@ -592,3 +592,25 @@ def test_attribute_macro_line_before_an_export_macro(tmp_path: Path, has_ast_gre
         ("hb_graphite2_font_get_gr_font", 5, 6),
         ("hb_directwrite_font_get_dw_font", 9, 10),
     ]
+
+
+def test_file_scope_macro_call_keeps_what_follows(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # abseil's usage_test.cc listed nothing: tree-sitter-cpp's recovery from these
+    # flag definitions took the whole file.
+    path = tmp_path / "usage_test.cc"
+    path.write_text(
+        "ABSL_FLAG(int64_t, usage_reporting_test_flag_04, 1000000000000004L,\n"
+        '          "usage_reporting_test_flag_04 help message");\n'
+        'ABSL_FLAG(std::string, usage_reporting_test_flag_07, "\\r\\n\\f\\v\\a\\b\\t ",\n'
+        '          "usage_reporting_test_flag_07 help \\r\\n\\f\\v\\a\\b\\t ");\n'
+        'ABSL_FLAG(UDT, usage_reporting_test_flag_05, {}, "help");\n\n'
+        "struct UDT {\n  int x;\n};\n"
+        "TEST_F(UsageReportingTest, TestGetFlagsHelpMessage) {\n  run();\n}\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [
+        ("UDT", 7, 9),
+        ("TEST_F", 10, 12),
+    ]
