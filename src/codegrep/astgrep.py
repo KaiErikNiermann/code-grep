@@ -1517,10 +1517,11 @@ def _without_reserved_names(items: list[JsonValue], reserved: frozenset[str]) ->
     ]
 
 
-# `(*cb)`, `(C::* f)`, `(NS_STDCALL C::*f)`, `(*const cb)`: a parenthesised
-# pointer declarator.
+# `(*cb)`, `(C::* f)`, `(NS_STDCALL C::*f)`, `(*const cb)`, `(*PROTOBUF_NONNULL cb)`:
+# a parenthesised pointer declarator.
 _POINTER_DECLARATOR: Final = re.compile(
-    r"\([^()]*\*\s*(?:(?:const|volatile|__restrict__|__restrict)\s+)*([A-Za-z_]\w*)\s*\)"
+    r"\([^()]*\*\s*(?:(?:const|volatile|__restrict__|__restrict|[A-Z][A-Z0-9_]*[A-Z0-9])\s+)*"
+    r"([A-Za-z_]\w*)\s*\)"
 )
 
 

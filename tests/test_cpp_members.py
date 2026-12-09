@@ -60,3 +60,15 @@ def test_a_const_function_pointer_is_a_field(tmp_path: Path, has_ast_grep: bool)
         ("field", "h"),
         ("field", "arg"),
     ]
+
+
+def test_a_function_pointer_with_a_qualifier_macro_is_a_field(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # protobuf's arena_cleanup.h: a method named `(*PROTOBUF_NONNULL destructor)`.
+    text = (
+        "struct CleanupNode {\n  void (*PROTOBUF_NONNULL destructor)(void* PROTOBUF_NONNULL);\n};\n"
+    )
+    assert _members(tmp_path, text) == [("field", "destructor")]
