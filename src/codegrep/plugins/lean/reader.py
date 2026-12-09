@@ -19,6 +19,7 @@ instead: modifiers and attributes, then a declaration keyword and its name.
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -72,8 +73,9 @@ def outline(path: str, language: Language, *, members: bool = True) -> Outline:
     source = Path(path).read_bytes()
     reader = _File(SourceLines(path, source), source)
     parser = _parser(language)
-    for command in split(source):
-        if (root := _parse(parser, source, command)) is not None:
+    parsed = _without_cr(source)
+    for command in split(parsed):
+        if (root := _parse(parser, parsed, command)) is not None:
             reader.command(root, command.head.row + 1 if command.head else None)
     symbols = reader.finish()
     if not members:
@@ -93,6 +95,20 @@ def _top_level(symbol: Symbol) -> Symbol:
 @functools.cache
 def _parser(language: Language) -> Parser:
     return Parser(language)
+
+
+_GAP_CRLF: Final = re.compile(rb"\\\r\n")
+
+
+def _without_cr(source: bytes) -> bytes:
+    """`source` with each `\r` before a newline moved past it as a space.
+
+    The scanner tracks indentation, and a `\r` before each newline changed which
+    fields its error recovery found. A space keeps every byte offset; after a
+    string gap's `\\` it goes to the start of the next line, inside the string,
+    since `\\` and a space before the newline is no gap.
+    """
+    return _GAP_CRLF.sub(b"\\\n ", source).replace(b"\r\n", b" \n")
 
 
 def _parse(parser: Parser, source: bytes, command: Command) -> Node | None:

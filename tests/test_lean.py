@@ -211,6 +211,29 @@ class TestOutline:
         )
         assert all(s.name for s in _outline(path).flat())
 
+    def test_crlf_before_a_string_gap_keeps_the_next_field(
+        self, has_lean: bool, tmp_path: Path
+    ) -> None:
+        _need_lean(has_lean)
+        # Reduced from Lean's PackageFactories.lean: with CRLF line ends the
+        # scanner saw `\\` and `\r` where a string gap has `\\` and a newline, and
+        # `lt` went into the field before it. A `\r` read as a space before the
+        # newline would end the gap the same way.
+        text = (
+            "structure Args (A : Type u) where\n  ord : Ord A := by infer_instance\n"
+            "  dec : DecidableLE A := by\n    first\n    | infer_instance\n"
+            '    | fail "No decidable `LE`.\\\n            Set the field `dec`."\n  lt : Nat\n'
+        )
+        lf, crlf = tmp_path / "Lf.lean", tmp_path / "Crlf.lean"
+        lf.write_text(text)
+        crlf.write_bytes(text.replace("\n", "\r\n").encode())
+        flat = [
+            [(s.name, s.name_line, s.span.start, s.span.end) for s in _outline(p).flat()]
+            for p in (lf, crlf)
+        ]
+        assert flat[0] == flat[1]
+        assert flat[0][-1] == ("lt", 8, 8, 8)
+
     def test_a_stray_end_closes_nothing(self, has_lean: bool, tmp_path: Path) -> None:
         _need_lean(has_lean)
         path = tmp_path / "Stray.lean"
