@@ -282,12 +282,43 @@ class _File:
         return self._symbol(node, name, kind, members, signature_at=inner)
 
     def _fields(self, structure: Node) -> Iterator[Symbol]:
-        for item in structure.named_children:
-            if item.type == "structure_field":
-                # `x y : Nat` declares both.
-                for name in item.children_by_field_name("name"):
-                    if _is_real(name):
-                        yield self._symbol(item, name, _FIELD)
+        """The structure's fields, those error recovery put in an `ERROR` included.
+
+        tree-sitter-lean4 has `let` only as a statement, so a field type with one
+        (`le :\n let := ord\n LE A := by ...`, in Lean's own sources) is an `ERROR`
+        holding the fields before it, and recovery reads names out of the rest:
+        `LE A` after `let x := ord;`, `exact x` in the default's proof. A field is
+        kept when it starts its line, modifiers included, at the column of the
+        first such field; a name after a kept one on its line is kept too (`x y :
+        Nat` declares both).
+        """
+        names = _field_candidates(structure)
+        # A field's modifiers (`private state : T`) are part of its node.
+        line_starts = [item for item, _ in names if self._starts_line(item)]
+        column = self.src.column(line_starts[0]) if line_starts else None
+        kept: Node | None = None
+        for item, name in names:
+            if column is None or self._follows(name, kept) or self._at_column(item, name, column):
+                kept = name
+                # A recovered field can start in the lines of the one before it.
+                symbol = self._symbol(item, name, _FIELD)
+                yield replace(symbol, span=self.src.span(name, item))
+
+    def _starts_line(self, node: Node) -> bool:
+        return not self.src.before(node).strip()
+
+    def _follows(self, name: Node, kept: Node | None) -> bool:
+        """Whether `name` comes right after `kept` on its line, as `y` in `x y : Nat`."""
+        gap = None if kept is None else self.src.between(kept, name)
+        return gap is not None and not gap.strip()
+
+    def _at_column(self, item: Node, name: Node, column: int) -> bool:
+        """Whether `name` is the first of a field that starts its line at `column`."""
+        return (
+            name == _field_names(item)[0]
+            and self._starts_line(item)
+            and self.src.column(item) == column
+        )
 
     # --- Commands the grammar could not parse ---------------------------------
 
@@ -333,6 +364,25 @@ def _name_of(node: Node) -> Node | None:
     """`node`'s `name` field, unless error recovery made it up."""
     name = node.child_by_field_name("name")
     return name if name is not None and _is_real(name) else None
+
+
+def _field_candidates(structure: Node) -> list[tuple[Node, Node]]:
+    """Each `(structure_field, name)` of `structure`, one level into an `ERROR` too."""
+    return [
+        (item, name)
+        for child in structure.named_children
+        for item in (child.named_children if child.type == "ERROR" else (child,))
+        if item.type == "structure_field"
+        for name in _field_names(item)
+        if _is_real(name)
+    ]
+
+
+def _field_names(item: Node) -> list[Node]:
+    """The names a `structure_field` declares: all of `x y : Nat`, but only `f` of
+    `f a := e`, a default whose other names are its binders."""
+    names = item.children_by_field_name("name")
+    return names if item.child_by_field_name("type") is not None else names[:1]
 
 
 def _is_real(node: Node) -> bool:

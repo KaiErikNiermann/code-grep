@@ -211,6 +211,30 @@ class TestOutline:
         )
         assert all(s.name for s in _outline(path).flat())
 
+    def test_a_let_in_a_field_type_keeps_the_fields_and_invents_none(
+        self, has_lean: bool, tmp_path: Path
+    ) -> None:
+        _need_lean(has_lean)
+        # From Lean's PackageFactories.lean: the grammar has `let` only as a
+        # statement, so the structure's fields went into an `ERROR` and recovery
+        # listed `LE`, `A`, `exact` and `x` instead. `a` of `le_refl a := ...` is
+        # a binder of the default, not a field.
+        path = tmp_path / "Args.lean"
+        path.write_text(
+            "structure S (A : Type u) where\n  ord : Ord A := by infer_instance\n"
+            "  le : let x := ord; LE A := by exact x\n  x y : Nat\n"
+            "  le_refl a := (by simpa using a)\n  z : Nat\n"
+        )
+        fields = [(s.name, s.name_line, s.span.start) for s in _outline(path).symbols[0].members]
+        assert fields == [
+            ("ord", 2, 2),
+            ("le", 3, 3),
+            ("x", 4, 4),
+            ("y", 4, 4),
+            ("le_refl", 5, 5),
+            ("z", 6, 6),
+        ]
+
     def test_crlf_before_a_string_gap_keeps_the_next_field(
         self, has_lean: bool, tmp_path: Path
     ) -> None:

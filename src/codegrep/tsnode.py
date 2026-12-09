@@ -37,6 +37,20 @@ class SourceLines:
         raw = raw.removeprefix(BOM) if line_1 == 1 else raw
         return raw.decode("utf-8", errors="replace").removesuffix("\r")
 
+    def before(self, node: Node) -> str:
+        """The text of `node`'s first line before it."""
+        row, col = node.start_point
+        raw = self._raw[row] if row < len(self._raw) else b""
+        return raw[:col].decode("utf-8", errors="replace")
+
+    def between(self, first: Node, second: Node) -> str | None:
+        """The text from `first`'s end to `second`'s start, when both are on one line."""
+        (row, start), (end_row, end) = first.end_point, second.start_point
+        if row != end_row:
+            return None
+        raw = self._raw[row] if row < len(self._raw) else b""
+        return raw[start:end].decode("utf-8", errors="replace")
+
     def column(self, node: Node) -> int:
         """1-indexed character column of `node`; tree-sitter counts bytes."""
         row, col = node.start_point
