@@ -601,15 +601,8 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
     """
     if not name:
         return span.start, _lsp_column(file, span.start - 1, node_col_0)
-    matches = _name_matches(file, span, name)
-    if (first := next(matches, None)) is None and ("::" in name or "<" in name):
-        # A qualified name or a specialisation rejoined from several lines is not
-        # in the source as written; its last part, without template arguments
-        # (which may hold `::` of their own), is.
-        bare = cdecl.without_template_args(name).rsplit("::", 1)[-1]
-        matches = _name_matches(file, span, bare)
-        first = next(matches, None)
-    if first is None:
+    matches = _identifier_matches(file, span, name)
+    if (first := next(matches, None)) is None:
         # A name that is itself a string literal (`declare module "@scope/pkg"`), or
         # one joined from several lines (a Haskell instance head).
         found = _quoted_name_at(file, span, name) or _spread_name_at(file, span, name)
@@ -634,6 +627,18 @@ def _quoted_name_at(file: str, span: Span, name: str) -> tuple[int, int] | None:
         ),
         None,
     )
+
+
+def _identifier_matches(file: str, span: Span, name: str) -> Iterator[tuple[int, re.Match[str]]]:
+    """`_name_matches` of `name`, or, for a qualified name or a specialisation
+    rejoined from several lines, which is not in the source as written, of its
+    last part without template arguments (which may hold `::` of their own)."""
+    matches = _name_matches(file, span, name)
+    if (first := next(matches, None)) is not None:
+        return chain([first], matches)
+    if "::" in name or "<" in name:
+        return _name_matches(file, span, cdecl.without_template_args(name).rsplit("::", 1)[-1])
+    return iter(())
 
 
 def _spread_name_at(file: str, span: Span, name: str) -> tuple[int, int] | None:

@@ -123,19 +123,24 @@ def _comparable(sigs: list[Signature], variant: Variant) -> list[Signature]:
     return kept if variant.compare_ends else [(*s[:5], 0) for s in kept]
 
 
+def _write_variant(path: Path, raw: bytes, name: str, variant: Variant, work: Path) -> Path:
+    """`variant` of `path` written under `work`, beside an empty copy of each C or
+    C++ source next to a `.h` file, whose language is read from that source."""
+    copy = work / name / path.name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(variant.edit(raw, path.suffix))
+    for sibling in (path.with_suffix(s) for s in _SOURCE_SUFFIXES if path.suffix == ".h"):
+        if sibling.is_file():
+            copy.with_suffix(sibling.suffix).touch()
+    return copy
+
+
 def variant_problems(path: Path, outline: Outline, work: Path) -> list[Problem]:
     """The variants whose outline differs from `outline`'s, each copy written under `work`."""
     raw = path.read_bytes()
     problems: list[Problem] = []
     for name, variant in VARIANTS.items():
-        copy = work / name / path.name
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(variant.edit(raw, path.suffix))
-        # A `.h` file's language is read from the source beside it, so the copy
-        # gets an empty one of the same kind.
-        for sibling in (path.with_suffix(s) for s in _SOURCE_SUFFIXES if path.suffix == ".h"):
-            if sibling.is_file():
-                copy.with_suffix(sibling.suffix).touch()
+        copy = _write_variant(path, raw, name, variant, work)
         try:
             got = signature(astgrep.outline((str(copy),))[0])
         except Exception as exc:  # noqa: BLE001 -- a crash is the finding
@@ -173,6 +178,29 @@ def structure_problems(path: Path, outline: Outline, total: int) -> list[Problem
     return problems
 
 
+def _path_problem(path: Path, dotted: str, names: set[str]) -> Problem | None:
+    """Whether `cg show PATH@dotted` finds one of `names`."""
+    try:
+        got = show.resolve(show.parse_target(f"{path}@{dotted}")).symbol
+    except Exception as exc:  # noqa: BLE001 -- a failure is the finding
+        return Problem(path.suffix, "show-path", f"{path}@{dotted}: {exc!r}")
+    # A declaration whose body is elsewhere resolves to the body, `Class::name`.
+    if got is None or not any(got.name == n or got.name.endswith(f"::{n}") for n in names):
+        return Problem(path.suffix, "show-path", f"{path}@{dotted} -> {got.name if got else None}")
+    return None
+
+
+def _line_problem(path: Path, line: int) -> Problem | None:
+    """Whether `cg show PATH:line` shows a span holding the line."""
+    try:
+        span = show.resolve(show.parse_target(f"{path}:{line}")).span
+    except Exception as exc:  # noqa: BLE001 -- a failure is the finding
+        return Problem(path.suffix, "show-line", f"{path}:{line}: {exc!r}")
+    if not span.contains(line):
+        return Problem(path.suffix, "show-line", f"{path}:{line} -> {span}")
+    return None
+
+
 def show_problems(path: Path, outline: Outline, total: int, rng: random.Random) -> list[Problem]:
     """`cg show` by symbol path and by line."""
     named = _paths(outline.symbols)
@@ -181,28 +209,11 @@ def show_problems(path: Path, outline: Outline, total: int, rng: random.Random) 
     by_path: defaultdict[str, set[str]] = defaultdict(set)
     for dotted, s in named:
         by_path[dotted].add(s.name)
-    problems: list[Problem] = []
-    for dotted, _ in rng.sample(named, min(25, len(named))):
-        try:
-            got = show.resolve(show.parse_target(f"{path}@{dotted}")).symbol
-        except Exception as exc:  # noqa: BLE001 -- a failure is the finding
-            problems.append(Problem(path.suffix, "show-path", f"{path}@{dotted}: {exc!r}"))
-            continue
-        # A declaration whose body is elsewhere resolves to the body, `Class::name`.
-        if got is None or not any(
-            got.name == n or got.name.endswith(f"::{n}") for n in by_path[dotted]
-        ):
-            found = got.name if got else None
-            problems.append(Problem(path.suffix, "show-path", f"{path}@{dotted} -> {found}"))
-    for line in rng.sample(range(1, total + 1), min(15, total)):
-        try:
-            span = show.resolve(show.parse_target(f"{path}:{line}")).span
-        except Exception as exc:  # noqa: BLE001 -- a failure is the finding
-            problems.append(Problem(path.suffix, "show-line", f"{path}:{line}: {exc!r}"))
-            continue
-        if not span.contains(line):
-            problems.append(Problem(path.suffix, "show-line", f"{path}:{line} -> {span}"))
-    return problems
+    by_name = [
+        _path_problem(path, d, by_path[d]) for d, _ in rng.sample(named, min(25, len(named)))
+    ]
+    by_line = [_line_problem(path, n) for n in rng.sample(range(1, total + 1), min(15, total))]
+    return [p for p in (*by_name, *by_line) if p is not None]
 
 
 def _misplaced_hits(path: Path, hits: list[Hit]) -> list[Problem]:
