@@ -1996,8 +1996,9 @@ def _blanked(text: str) -> str:
 def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = False) -> str:
     """`source` with `_STATEMENT_MACROS` expanded, a namespace's visibility macro
     and a local macro declaration's `static` blanked, a macro around a local's
-    type and declarator blanked to leave both, region macro lines as `;`,
-    `extern "C"` blanked before a typedef and a directive's trailing
+    type and declarator blanked to leave both, a built-in type passed to a macro
+    call statement as one identifier, region macro lines and file-scope macro
+    call statements as `;`, `extern "C"` blanked before a typedef and a directive's trailing
     whitespace moved before it, each padded to its own width; for
     C++ also a return type's export macro (`_MACRO_RETURN_TYPE`) and a macro-named
     function's template arguments, and for both a
