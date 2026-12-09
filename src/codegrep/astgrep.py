@@ -287,6 +287,44 @@ def _without_directive_trailing_space(text: str) -> str:
     return text + "\n" if _FINAL_DIRECTIVE.search(text) else text
 
 
+# A calling-convention or export macro between a C declaration's return type and
+# its function name (ICU's `U_CAPI int32_t U_EXPORT2\nudata_getLength(...)`,
+# SDL's `SDLCALL`, JNI's `JNICALL`, C++'s `icu::UnicodeString & U_EXPORT2`) reads
+# as the declarator in C and C++, so the return type became a variable and the
+# function was lost. An all-caps word
+# directly before the name, with a type before it, is blanked to its width; one
+# with a `*` after it is a type (curl's `CURLSH *curl_share_init(void)`) and stays.
+# An export macro that starts the line before a typedef name and `*`
+# (`U_CAPI UDataMemory* f(...)`) left the typedef name a variable too; it is
+# blanked the same way, as `extern` or `const` in its place parse.
+_LEADING_EXPORT_MACRO: Final = re.compile(
+    r"^[ \t]*([A-Z][A-Z0-9_]*[A-Z0-9])"
+    r"(?=[ \t]+[A-Za-z_]\w*[ \t]*\*+[ \t]*[A-Za-z_]\w*[ \t]*\()",
+    re.MULTILINE,
+)
+_CALLING_CONVENTION_MACRO: Final = re.compile(
+    r"^[ \t]*(?:[A-Za-z_][\w:]*[ \t]*[*&]*[ \t]+|[A-Za-z_][\w:]*[ \t]*[*&]+[ \t]*)+?"
+    r"([A-Z][A-Z0-9_]*[A-Z0-9])\b(?=(?:[ \t]+|[ \t]*\n[ \t]*)[A-Za-z_]\w*[ \t]*\()",
+    re.MULTILINE,
+)
+# Words before a calling-convention macro that are no type: with only these before
+# it, the all-caps word is the return type (`static HANDLE f(`, `static U32 g(`,
+# Godot's `virtual AABB lightmap_get_aabb(`).
+_C_SPECIFIERS: Final = frozenset(
+    {"static", "extern", "inline", "__inline", "__inline__", "const", "volatile", "register"}
+    | {"_Noreturn", "_Thread_local", "thread_local", "signed", "unsigned"}
+    | {"virtual", "explicit", "constexpr", "consteval", "constinit", "friend", "mutable"}
+)
+
+
+def _without_calling_convention(m: re.Match[str]) -> str:
+    """A `_CALLING_CONVENTION_MACRO` match with the macro blanked, when a type precedes it."""
+    before = m[0][: m.start(1) - m.start()]
+    if not {"*", "&"} & set(before) and set(before.split()) <= _C_SPECIFIERS:
+        return m[0]
+    return before + _blanked(m[1])
+
+
 _NAMESPACE_MACRO: Final = re.compile(
     r"\bnamespace\s+[\w:]+\s+([A-Z_][A-Z0-9_]*\s*\([^()\n]*\))(?=\s*\{)"
 )
@@ -1785,11 +1823,18 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     and a local macro declaration's `static` blanked, region macro lines as `;`,
     `extern "C"` blanked before a typedef and a directive's trailing
     whitespace moved before it, each padded to its own width; for
-    C++ also a return type's export macro (`_MACRO_RETURN_TYPE`)."""
+    C++ also a return type's export macro (`_MACRO_RETURN_TYPE`), for both a
+    calling-convention macro before a function's name, for C an export macro
+    before a typedef name and `*`."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
     expanded = _without_directive_trailing_space(expanded)
+    expanded = _CALLING_CONVENTION_MACRO.sub(_without_calling_convention, expanded)
     if cpp:
         expanded = _MACRO_RETURN_TYPE.sub(_return_type_only, expanded)
+    else:
+        expanded = _LEADING_EXPORT_MACRO.sub(
+            lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
+        )
     expanded = _NAMESPACE_MACRO.sub(
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )

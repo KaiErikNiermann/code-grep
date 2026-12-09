@@ -287,3 +287,42 @@ def test_haskell_escaped_char_ends_at_its_quote(tmp_path: Path, has_ast_grep: bo
         ("c", 6, 6),
         ("d'", 8, 8),
     ]
+
+
+_CALLING_CONVENTIONS = (
+    "U_CAPI  UDataMemory* U_EXPORT2 UDataMemory_createNewInstance(UErrorCode *pErr);\n"
+    "U_CAPI int32_t U_EXPORT2\nudata_getLength(const UDataMemory *pData);\n\n"
+    "U_CAPI const void* U_EXPORT2\nudata_getRawMemory(const UDataMemory* pData);\n\n"
+    "static HANDLE select_ws_wait(HANDLE handle);\n"
+    "CURL_EXTERN CURLSH *curl_share_init(void);\n\n"
+    "struct opaque;\n"
+)
+
+
+def test_calling_convention_and_export_macros_leave_the_function(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # `U_EXPORT2` before the name, and `U_CAPI` before a typedef name and `*`,
+    # made the return type a variable and lost the function. An all-caps word
+    # with only `static` before it is the return type and stays.
+    path = tmp_path / "udatamem.h"
+    path.write_text(_CALLING_CONVENTIONS)
+    assert _names(path) == [
+        (1, "function", "UDataMemory_createNewInstance"),
+        (3, "function", "udata_getLength"),
+        (6, "function", "udata_getRawMemory"),
+        (8, "function", "select_ws_wait"),
+        (9, "function", "curl_share_init"),
+        (11, "struct", "opaque"),
+    ]
+
+
+def test_c_rewrites_keep_every_byte() -> None:
+    # Item byte offsets are read against the file: a rewrite one byte short per
+    # blanked macro dropped curl's `struct curl_pushheaders;` after five of them.
+    rewrite = astgrep._c_rewrite("x.h", _CALLING_CONVENTIONS, "c", explicit_lang=False)  # pyright: ignore[reportPrivateUsage]
+    assert rewrite is not None
+    assert rewrite.text != _CALLING_CONVENTIONS
+    assert len(rewrite.text.encode()) == len(_CALLING_CONVENTIONS.encode())
