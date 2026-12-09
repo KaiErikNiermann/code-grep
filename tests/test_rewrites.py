@@ -229,3 +229,29 @@ def test_final_directive_without_a_line_end(tmp_path: Path, has_ast_grep: bool) 
     path = tmp_path / "p.hpp"
     path.write_text('bool\nS::f (int x)\n{\n#ifdef X\n\treturn 1;\n}\n\n#pragma pop_macro("X")')
     assert [(line, name) for line, _, name in _names(path)] == [(2, "S::f")]
+
+
+def test_space_after_endif_keeps_the_declaration_span(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # From SDL_joystick.c: moving `#endif  `'s spaces after the `#` made it
+    # `# endif`, which tree-sitter-c recovers from differently, and the `static`
+    # line left the span of the declaration after it.
+    text = (
+        "\n#ifndef SDL_THREAD_SAFETY_ANALYSIS\nstatic\n#endif\n"
+        "SDL_Mutex *SDL_joystick_lock = NULL; // recursive\n"
+        "static SDL_AtomicInt SDL_joystick_lock_pending;\nstatic int SDL_joysticks_locked;\n"
+        "static bool SDL_joysticks_initialized;\nstatic bool SDL_joysticks_quitting;\n"
+        "static bool SDL_joystick_being_added;\n"
+        "static SDL_Joystick *SDL_joysticks SDL_GUARDED_BY(SDL_joystick_lock) = NULL;\n"
+        "static int SDL_joystick_player_count SDL_GUARDED_BY(SDL_joystick_lock) = 0;\n"
+    )
+    plain, spaced = tmp_path / "plain.c", tmp_path / "spaced.c"
+    plain.write_text(text)
+    spaced.write_text(text.replace("#endif\n", "#endif  \n"))
+    spans = [
+        [(s.name, s.span.start, s.span.end) for s in astgrep.outline((str(p),))[0].symbols]
+        for p in (plain, spaced)
+    ]
+    assert spans[0] == spans[1]
+    assert spans[0][0] == ("SDL_joystick_lock", 3, 5)

@@ -264,9 +264,11 @@ _MACRO_RETURN_TYPE: Final = re.compile(
 # `#define N 1 /* c */  `. tree-sitter-c ends a directive with a newline that must
 # follow its last token at once; after whitespace it skips the whitespace and the
 # newline as extras and takes the next line for the directive's argument, and the
-# declaration on it was lost. The whitespace is moved to after the `#` (`#  endif`
-# is the same directive), keeping every width. A line ending in `\` and spaces is
-# left: GCC still reads that as a continuation.
+# declaration on it was lost. The whitespace is moved to the start of the line
+# (`  #endif` is the same directive), keeping every width. After the `#` instead,
+# `# endif` changed tree-sitter-c's recovery around SDL's `static` alone in an
+# `#ifndef`: the declaration after it lost the `static` line from its span. A
+# line ending in `\` and spaces is left: GCC still reads that as a continuation.
 _DIRECTIVE_TRAILING_SPACE: Final = re.compile(r"^([ \t]*#)([^\n]*?[^\s\\])([ \t]+)$", re.MULTILINE)
 
 
@@ -274,14 +276,14 @@ _FINAL_DIRECTIVE: Final = re.compile(r"^[ \t]*#[^\n]*\Z", re.MULTILINE)
 
 
 def _without_directive_trailing_space(text: str) -> str:
-    """`text` with each directive's trailing whitespace moved after its `#`, and
+    """`text` with each directive's trailing whitespace moved before its `#`, and
     with a line end after a directive that ends the file.
 
     A directive ends only at a line end too: in sk_hdr_png.hpp a final
     `#pragma pop_macro(...)` with none after it lost every function. The `\n`
     goes after every offset in the file, so it moves none.
     """
-    text = _DIRECTIVE_TRAILING_SPACE.sub(lambda m: m[1] + m[3] + m[2], text)
+    text = _DIRECTIVE_TRAILING_SPACE.sub(lambda m: m[3] + m[1] + m[2], text)
     return text + "\n" if _FINAL_DIRECTIVE.search(text) else text
 
 
