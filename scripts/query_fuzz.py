@@ -34,6 +34,7 @@ from typing import NamedTuple
 from scripts.outline_sweep import Problem, sample
 
 from codegrep import astgrep, search, show
+from codegrep.cdecl import without_template_args
 from codegrep.lines import split_lines
 from codegrep.models import Hit, Outline, Symbol
 
@@ -185,7 +186,9 @@ def _path_problem(path: Path, dotted: str, names: set[str]) -> Problem | None:
     except Exception as exc:  # noqa: BLE001 -- a failure is the finding
         return Problem(path.suffix, "show-path", f"{path}@{dotted}: {exc!r}")
     # A declaration whose body is elsewhere resolves to the body, `Class::name`.
-    if got is None or not any(got.name == n or got.name.endswith(f"::{n}") for n in names):
+    # Or to a specialisation's body, `QuadMi<4>::getVertexOffset<0>`.
+    bare = without_template_args(got.name) if got else ""
+    if got is None or not any(got.name == n or bare.endswith(f"::{n}") for n in names):
         return Problem(path.suffix, "show-path", f"{path}@{dotted} -> {got.name if got else None}")
     return None
 

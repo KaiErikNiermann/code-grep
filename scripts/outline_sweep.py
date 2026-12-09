@@ -41,11 +41,13 @@ MAX_BYTES = 400_000
 # `( * )` keeps its spaces, since `(*` opens an OCaml comment; `( @ )` is often written so too.
 # An indexing operator holds its brackets: `(.%())`, `( .%[] <- )`.
 OCAML_OPERATOR = re.compile(r"\( ?(?:[^()\s]+|\.[^\s()\[\]{}]*+(?:\(\)|\[\]|\{\})(?: ?<-)?) ?\)")
-# A TypeScript computed member key (`[OptionalProps]`) and a Rust `impl Trait for ()`.
+# A TypeScript computed member key (`[OptionalProps]`), a Rust `impl Trait for ()`
+# and Ruby's `[]` methods.
 BRACKETED_BY_LANGUAGE = {
     ".ts": re.compile(r"\[[\w.]+\]"),
     ".tsx": re.compile(r"\[[\w.]+\]"),
     ".rs": re.compile(r"\(.*\)"),
+    ".rb": re.compile(r"\[\]=?"),
 }
 # One `cg` call that takes longer than this is reported as a problem, not waited on.
 CG_TIMEOUT_S = 120
