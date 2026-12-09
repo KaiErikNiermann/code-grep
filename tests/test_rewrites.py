@@ -614,3 +614,23 @@ def test_file_scope_macro_call_keeps_what_follows(tmp_path: Path, has_ast_grep: 
         ("UDT", 7, 9),
         ("TEST_F", 10, 12),
     ]
+
+
+def test_type_argument_statements_keep_the_function(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # protobuf's text_format_unittest.cc: after nine of these the test ran on to
+    # line 3134 and 30 tests after it were lost.
+    calls = "".join(f'  EXPECT_BOOL_FIELD(bool, false, "{i}");\n' for i in range(12))
+    path = tmp_path / "text_format_unittest.cc"
+    path.write_text(
+        "TEST_F(TextFormatParserTest, ParseFieldValueFromString) {\n"
+        + calls
+        + '  EXPECT_FIELD(unsigned int, 1, "1");\n}\n\n'
+        "TEST_F(TextFormatParserTest, InvalidToken) {\n  run();\n}\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [
+        ("TEST_F", 1, 15),
+        ("TEST_F", 17, 19),
+    ]

@@ -243,6 +243,17 @@ _REGION_MACRO_LINE: Final = re.compile(
 _BARE_MACRO_STATEMENT: Final = re.compile(
     r"^[A-Z][A-Z0-9_]*\([^();{}\n]*\)[ \t]*$(?=\n[ \t]*(?:\n|\Z))", re.MULTILINE
 )
+# A macro call statement in a function whose first argument is a built-in type:
+# protobuf's `EXPECT_BOOL_FIELD(bool, false, "0");`. A type is no expression, and
+# after nine such lines tree-sitter-cpp's recovery gave up on the function and on
+# the 30 tests after it. The type is replaced by one identifier of its width.
+_TYPE_ARGUMENT_STATEMENT: Final = re.compile(
+    r"^[ \t]++[A-Z][A-Z0-9_]*+\([ \t]*+"
+    r"((?:const[ \t]++)?(?:(?:unsigned|signed)[ \t]++)?"
+    r"(?:bool|int|char|short|long|float|double|void)\b(?:[ \t]++(?:long|int)\b)*+[ \t]*+[*&]*+)"
+    r"(?=[ \t]*+,[^;\n]*\);[ \t]*+$)",
+    re.MULTILINE,
+)
 # A macro call statement at file scope, from column 0 to its `);`: abseil's
 # `ABSL_FLAG(std::string, name, "\\r\\n", "help");`. Its arguments are no
 # expression tree-sitter-cpp can read (a type, `{}`), and in usage_test.cc its
@@ -2008,6 +2019,9 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )
     expanded = _TYPE_DECLARATOR_MACRO.sub(_type_and_declarator, expanded)
+    expanded = _TYPE_ARGUMENT_STATEMENT.sub(
+        lambda m: m[0][: m.start(1) - m.start()] + "_" * len(m[1]), expanded
+    )
     expanded = _STATIC_MACRO_DECLARATION.sub(
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )
