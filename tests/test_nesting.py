@@ -50,6 +50,12 @@ CASES = {
         "struct Outer {\n    void run();\n    struct Inner {\n        void go();\n    };\n};\n",
         _INNER,
     ),
+    # harfbuzz's glyf.hh: after `public:` the inner struct was listed with no members.
+    "access.cpp": (
+        "class Outer {\n    void run();\n  public:\n    struct Inner {\n        void go();\n    };\n"
+        "  signals:\n    void changed();\n};\n",
+        [*_INNER, (1, "changed")],
+    ),
     "n.rb": (
         "module M\n  class Outer\n    def run; end\n    class Inner\n      def go; end\n    end\n"
         "  end\nend\n",

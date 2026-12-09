@@ -60,6 +60,14 @@ _NESTED_HINT: Final = re.compile(
     re.MULTILINE,
 )
 _OPENERS: Final = {"(": ")", "[": "]"}
+# A C++ access label (`public:`, Qt's `public slots:` and `signals:`) opens no
+# statement at file level, so in a class body outlined as a file tree-sitter-cpp
+# took the struct after it for an expression and dropped its members.
+_CPP_ACCESS_LABEL: Final = re.compile(
+    r"^[ \t]*+(?:(?:public|private|protected)(?:[ \t]++(?:slots|Q_SLOTS))?|signals|Q_SIGNALS)"
+    r"[ \t]*+:(?!:)",
+    re.MULTILINE,
+)
 
 
 def supported(language: str) -> bool:
@@ -81,7 +89,10 @@ def nest(
     bodies = {n: body for n, s in enumerate(symbols) if (body := _worth_reading(s, lines, style))}
     if not bodies:
         return symbols
-    inner = nest(outline(_only(source, bodies.values())), source, language, outline)
+    text = _only(source, bodies.values())
+    if language == "Cpp":
+        text = _CPP_ACCESS_LABEL.sub(lambda m: blank(m[0]), text)
+    inner = nest(outline(text), source, language, outline)
     found = [(lines.offset(s.name_line, s.name_column), s) for s in inner]
     out = list(symbols)
     for n, (lo, hi) in bodies.items():
