@@ -4,6 +4,12 @@ Structure-aware code reading. A thin, tested wrapper over `ast-grep` and `ripgre
 
 Documentation: https://kaierikniermann.github.io/code-grep/
 
+## Why ? 
+
+The main motivation behind this tool is that its basically just a hardened abstraction with a singular focus on just *working consistently* as well as possible for its precise purpose. I noticed that pure `ast-grep` often struggles in a whole range of different edge cases and often yields sub-par quality or inconsistent outputs so this tool is as stated above a wrapper around `ast-grep` (and `ripgrep`) combined with a wide range of various patches + heavily fuzzed to be consistent even for heavily jank but valid code. 
+
+The down-side is that the patch-work is a bit cursed so the code quality isn't the best but the tool does attempt to at least enable structure-aware code reading across every feasible query with as few breakages as possible, the general interface is mostly stable commits are more or less just patches found through more fuzzing or run into with actual usage.   
+
 ## Install
 
 Requires Python 3.13 or later, and on PATH `ast-grep` (0.51 or later for compix) and `ripgrep`. A C compiler (`cc`, `gcc` or `clang`) is optional: it is needed only to read compix and Lean files.
