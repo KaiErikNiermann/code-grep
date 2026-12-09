@@ -381,3 +381,86 @@ def test_all_caps_constructor_is_not_an_attribute_macro() -> None:
     blanked = "ABSL_DEPRECATE_AND_INLINE()\ninline int f();\n"
     rewritten = astgrep._without_statement_macros(kept + blanked, cpp=True)  # pyright: ignore[reportPrivateUsage]
     assert rewritten == kept + " " * 27 + "\ninline int f();\n"
+
+
+@pytest.mark.parametrize(
+    "expansion",
+    [
+        "X=(${${${(@k)T}:|M}:|O})",
+        "X=${(@k)T}",
+        "X=${a:|M}",
+        "X=${^a}",
+        "X=${#${a}}",
+        'X=(${(0)"$(git log -z \\\n  --abbrev=12)"})',
+    ],
+)
+def test_zsh_expansion_keeps_the_next_function(
+    tmp_path: Path, has_ast_grep: bool, expansion: str
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # ohmyzsh's tools/changelog.sh: tree-sitter-bash recovers from an expansion
+    # only zsh reads by dropping the next `function f {`.
+    path = tmp_path / "changelog.sh"
+    path.write_text(f"{expansion}\nfunction f {{\n  echo a\n}}\ng() {{\n  echo b\n}}\n")
+    lines = expansion.count("\n")
+    assert [
+        (s.name, s.span.start, s.span.end) for s in astgrep.outline((str(path),))[0].flat()
+    ] == [
+        ("f", 2 + lines, 4 + lines),
+        ("g", 5 + lines, 7 + lines),
+    ]
+
+
+def test_zsh_length_in_a_subscript_keeps_the_functions(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # zsh-autosuggestions: bash cannot read `$#BUFFER` in an arithmetic subscript,
+    # and the recovery lost the function and every one after it.
+    path = tmp_path / "suggest.sh"
+    path.write_text(
+        "f() {\n"
+        "\tif (( $#POSTDISPLAY )); then\n"
+        '\t\tPOSTDISPLAY="${BUFFER[$(($cursor_loc + 1)),$#BUFFER]}"\n'
+        '\t\tBUFFER="${BUFFER[1,$cursor_loc]}"\n'
+        "\tfi\n"
+        "}\n"
+        "g() {\n  echo b\n}\n"
+    )
+    assert [s.name for s in astgrep.outline((str(path),))[0].flat()] == ["f", "g"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "X=${a:-${b}} ${#a} ${a/b/c} '${x' \"${\"\n",
+        'X=(${(0)"$(git log \\\n  -z)"}) ${(k)a}${+b}\n',
+        "${" + "{" * 5000 + "\n",
+    ],
+)
+def test_zsh_expansion_blanking_keeps_every_line_and_width(text: str) -> None:
+    out = astgrep._without_zsh_expansions(text)  # pyright: ignore[reportPrivateUsage]
+    assert [len(line) for line in out.split("\n")] == [len(line) for line in text.split("\n")]
+
+
+def test_bash_expansions_are_left_alone() -> None:
+    text = 'X=${a:-${b}} ${#a} ${a/b/c} ${a[1]} "${a[@]}"\n'
+    assert astgrep._without_zsh_expansions(text) == text  # pyright: ignore[reportPrivateUsage]
+
+
+def test_zsh_expansion_scan_is_linear_on_unclosed_expansions() -> None:
+    # Each `${` was followed up to 4,096 characters: 40 KB of unclosed ones took
+    # 3.7 s. A scan now resumes where an unclosed one gave up.
+    code = (
+        "from codegrep import astgrep\n"
+        "astgrep._without_zsh_expansions('${' * 500_000)\n"
+        'astgrep._without_zsh_expansions("${\'" * 300_000)\n'
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=10)  # noqa: S603  # constant argv
+
+
+def test_dollar_hash_in_a_long_quoted_region_is_not_blanked() -> None:
+    # A `${` in a single-quoted string closes lines later; `$#a` there is no
+    # reason to blank those lines.
+    text = "echo '${'\nx $#a}\nf() {\n}\n"
+    assert astgrep._without_zsh_expansions(text) == text  # pyright: ignore[reportPrivateUsage]

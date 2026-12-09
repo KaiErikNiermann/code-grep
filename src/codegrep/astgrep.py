@@ -1044,6 +1044,79 @@ _HASKELL_ESCAPED_CHAR: Final = re.compile(
 )
 
 
+# The start of a parameter expansion's body that only zsh reads: a nested `${${a}}`,
+# flags `${(@k)a}`, `${^a}`, `${~a}`, `${+a}`, and the array operators `${a:|b}` and
+# `${a:*b}`. Bash rejects each as a bad substitution; tree-sitter-bash (0.25.0)
+# recovers from it by dropping the next `function f {` (ohmyzsh's changelog.sh lost
+# 6 of its 20 functions to `${${${(@k)TYPES}:|MAIN_TYPES}:|OTHER_TYPES}`).
+# How far an expansion is followed to its `}`: one that has not closed by then is
+# left as it is, so an unclosed `${` costs a bounded scan, not one to the end.
+_ZSH_EXPANSION_LIMIT: Final = 4096
+_ZSH_ONLY_EXPANSION: Final = re.compile(r"[#=]*+(?:\$\{|\()|[\^~+]|[A-Za-z_]\w*+:[|*]")
+# zsh's `$#name`, the length of `name`, inside an expansion: in an arithmetic
+# subscript (`${BUFFER[2,$#BUFFER]}`) bash cannot read it, and tree-sitter-bash's
+# recovery from it took zsh-autosuggestions' last 16 functions into one ERROR.
+_ZSH_LENGTH: Final = re.compile(r"\$#[A-Za-z_]")
+
+
+def _expansion_end(text: str, start: int) -> tuple[bool, int]:
+    """`(True, the index after the "}" closing the "${" at start)`, or `(False, where
+    the scan gave up)` when it does not close within `_ZSH_EXPANSION_LIMIT`
+    characters. A `${` before that point is inside the unclosed one, so the caller
+    goes on from there and every character is scanned once."""
+    depth, i = 0, start
+    stop = min(len(text), start + _ZSH_EXPANSION_LIMIT)
+    while i < stop:
+        match text[i]:
+            case "\\":
+                i += 1
+            case "'" | '"' as quote:
+                if (close := text.find(quote, i + 1, stop)) < 0:
+                    return False, stop
+                i = close
+            case "{":
+                depth += 1
+            case "}":
+                depth -= 1
+                if not depth:
+                    return True, i + 1
+            case _:
+                pass
+        i += 1
+    return False, stop
+
+
+def _blank_expansion(expansion: str) -> str:
+    """`${___}` of the width of a one-line `expansion`; for one over several lines,
+    a single-quoted string of `_` that keeps its line ends, since tree-sitter-bash
+    reads no line end inside `${}`, not even after a backslash."""
+    if "\n" not in expansion:
+        return "${" + "_" * (len(expansion) - 3) + "}"
+    return "'" + re.sub(r"[^\n]", "_", expansion[1:-1]) + "'"
+
+
+def _zsh_only(text: str, start: int, end: int) -> bool:
+    """Whether the expansion `text[start:end]` is one only zsh reads. `$#name` counts
+    only on one line: a `${` in a single-quoted string can close lines later."""
+    return bool(
+        _ZSH_ONLY_EXPANSION.match(text, start + 2)
+        or ("\n" not in text[start:end] and _ZSH_LENGTH.search(text, start + 2, end))
+    )
+
+
+def _without_zsh_expansions(text: str) -> str:
+    """`text` with each zsh-only `${...}` blanked to its width."""
+    out: list[str] = []
+    done = i = 0
+    while (i := text.find("${", i)) >= 0:
+        closed, end = _expansion_end(text, i)
+        if closed and _zsh_only(text, i, end):
+            out += (text[done:i], _blank_expansion(text[i:end]))
+            done = end
+        i = end
+    return "".join(out) + text[done:]
+
+
 def _baseline_text(source: str, language: str) -> str:
     """`source` without what only misleads the grammar and means nothing: CRLF line
     ends, in C and C++ a directive's trailing whitespace, and in Haskell an
@@ -1761,6 +1834,8 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
         return ()
     if (source := _lf_source(file)) is None:
         return ()
+    if lang == "bash":
+        source = _without_zsh_expansions(source)
     rule = f"id: symbols\nlanguage: {lang}\nrule:\n  kind: {kind}"
     # By content, not path: given a path, ast-grep skips a file whose extension
     # is not its language's, such as an extensionless script outlined with --lang.
