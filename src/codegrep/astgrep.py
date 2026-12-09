@@ -243,6 +243,18 @@ _REGION_MACRO_LINE: Final = re.compile(
 _BARE_MACRO_STATEMENT: Final = re.compile(
     r"^[A-Z][A-Z0-9_]*\([^();{}\n]*\)[ \t]*$(?=\n[ \t]*(?:\n|\Z))", re.MULTILINE
 )
+# An attribute macro called with no arguments alone on its line, before what it
+# annotates: abseil's and protobuf's `ABSL_DEPRECATE_AND_INLINE()` between
+# `template <typename T>` and the declaration. It read as a function declarator,
+# so `PROTOBUF_DEPRECATE_AND_INLINE` was listed as a function. It is blanked to
+# its width; not before what continues a function's head (`{`, a constructor's
+# `:`, `const`, ...), where it is a definition: d3dx12's all-caps classes have
+# `CD3DX12_BLEND_SUBOBJECT()` and `: m_Desc(...)` on the next line.
+_ATTRIBUTE_MACRO_LINE: Final = re.compile(
+    r"^[ \t]*+([A-Z][A-Z0-9_]*\(\))[ \t]*+$"
+    r"(?!\n[ \t]*+(?:[{:=]|->|(?:const|noexcept|override|final|try|requires)\b))",
+    re.MULTILINE,
+)
 _AFTER_COMMA: Final = re.compile(r",[ \t]*(?://[^\n]*)?\n\s*\Z")
 # A visibility or ABI macro between a namespace's name and its brace
 # (`namespace std _GLIBCXX_VISIBILITY(default) {`, in every libstdc++ header)
@@ -1833,18 +1845,20 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     and a local macro declaration's `static` blanked, region macro lines as `;`,
     `extern "C"` blanked before a typedef and a directive's trailing
     whitespace moved before it, each padded to its own width; for
-    C++ also a return type's export macro (`_MACRO_RETURN_TYPE`), for both a
-    calling-convention macro before a function's name, for C an export macro
-    before a typedef name and `*`."""
+    C++ also a return type's export macro (`_MACRO_RETURN_TYPE`), and for both a
+    calling-convention macro before a function's name, an export macro before a
+    typedef name and `*`, and an attribute macro alone on its line."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
     expanded = _without_directive_trailing_space(expanded)
     expanded = _CALLING_CONVENTION_MACRO.sub(_without_calling_convention, expanded)
+    expanded = _ATTRIBUTE_MACRO_LINE.sub(
+        lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
+    )
     if cpp:
         expanded = _MACRO_RETURN_TYPE.sub(_return_type_only, expanded)
-    else:
-        expanded = _LEADING_EXPORT_MACRO.sub(
-            lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
-        )
+    expanded = _LEADING_EXPORT_MACRO.sub(
+        lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
+    )
     expanded = _NAMESPACE_MACRO.sub(
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )

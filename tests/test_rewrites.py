@@ -301,15 +301,17 @@ _CALLING_CONVENTIONS = (
 )
 
 
+@pytest.mark.parametrize("name", ["udatamem.h", "udatamem.hpp"])
 def test_calling_convention_and_export_macros_leave_the_function(
-    tmp_path: Path, has_ast_grep: bool
+    tmp_path: Path, has_ast_grep: bool, name: str
 ) -> None:
     if not has_ast_grep:
         pytest.skip("ast-grep not installed")
     # `U_EXPORT2` before the name, and `U_CAPI` before a typedef name and `*`,
     # made the return type a variable and lost the function. An all-caps word
-    # with only `static` before it is the return type and stays.
-    path = tmp_path / "udatamem.h"
+    # with only `static` before it is the return type and stays. In C++ `U_CAPI`
+    # was kept, and the first function was lost after `U_EXPORT2` went.
+    path = tmp_path / name
     path.write_text(_CALLING_CONVENTIONS)
     assert _names(path) == [
         (1, "function", "UDataMemory_createNewInstance"),
@@ -356,3 +358,26 @@ def test_header_with_a_template_declaration_is_cpp(tmp_path: Path, has_ast_grep:
     (o,) = astgrep.outline((str(path),))
     assert o.language == "Cpp"
     assert [s.name for s in o.flat()] == ["TVG_State", "mutex", "glyph_map", "document_map"]
+
+
+def test_attribute_macro_line_is_not_a_function(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # protobuf's message_lite.h: once the export macro before `T*` is blanked in
+    # C++ too, `PROTOBUF_DEPRECATE_AND_INLINE()` read as the function's declarator,
+    # and was listed in place of `DynamicCastToGenerated`.
+    path = tmp_path / "m.hpp"
+    path.write_text(
+        "template <typename T>\nPROTOBUF_DEPRECATE_AND_INLINE()\n"
+        "NODISCARD T* DynamicCastToGenerated(\n    MessageLite* from) {\n  return 0;\n}\n"
+    )
+    assert _names(path) == [(3, "function", "DynamicCastToGenerated")]
+
+
+def test_all_caps_constructor_is_not_an_attribute_macro() -> None:
+    # d3dx12's all-caps classes: the default constructor's head alone on its line
+    # was blanked as an attribute macro, and the constructor was lost.
+    kept = "    CD3DX12_BLEND()\n        : m_Desc(0)\n    {\n    }\n"
+    blanked = "ABSL_DEPRECATE_AND_INLINE()\ninline int f();\n"
+    rewritten = astgrep._without_statement_macros(kept + blanked, cpp=True)  # pyright: ignore[reportPrivateUsage]
+    assert rewritten == kept + " " * 27 + "\ninline int f();\n"
