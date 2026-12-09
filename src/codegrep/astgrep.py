@@ -357,6 +357,21 @@ _LINKAGE_BEFORE_TYPEDEF: Final = re.compile(r'\bextern\s+"C(?:\+\+)?"\s+(?=typed
 # `static Foo(x);` (a C++ local declared in parentheses) is left alone. Only
 # an indented line is matched, so a file-scope `static DEFINE_MUTEX(m);`
 # keeps its parse; the specifiers are blanked to their width, leaving a call.
+# A macro that wraps a local's type and declarator, `NAME(type, declarator)` before
+# `=` or `;` (basis_universal's `CPPSPMD_DECL(const uint8_t, s_table0[16]) = {...};`,
+# which adds an alignment attribute). Its first argument holds a type keyword, so it
+# is no expression; tree-sitter-cpp read the call as an error and lost the function
+# (`tan_est`). The name, the comma and the closing parenthesis are blanked, leaving
+# `const uint8_t s_table0[16] = {...};`.
+_TYPE_DECLARATOR_MACRO: Final = re.compile(
+    r"^[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]*[ \t]*\()"
+    r"(?=[^,()\n]*\b(?:const|volatile|unsigned|signed|struct|union|enum|int|char|short|long"
+    r"|float|double|bool|void)\b)[^,()\n]+(,)[ \t]*[A-Za-z_]\w*(?:\[[^\]\n]*\])*[ \t]*(\))"
+    # Not in a macro's body (abseil's `X_(int, __VA_ARGS__);  \`), where it declares
+    # nothing.
+    r"(?=[ \t]*[=;](?![^\n]*\\$))",
+    re.MULTILINE,
+)
 _STATIC_MACRO_DECLARATION: Final = re.compile(
     r"^[ \t]+((?:(?:static|const|constexpr|thread_local)[ \t]+)+)"
     r"(?=[A-Z][A-Z0-9]*_[A-Za-z0-9_]*[ \t]*\([^;\n]*\)[ \t]*;)",
@@ -1908,6 +1923,15 @@ def _return_type_only(m: re.Match[str]) -> str:
     return text[:lo] + _blanked(text[lo:hi]) + text[hi:close] + " "
 
 
+def _type_and_declarator(m: re.Match[str]) -> str:
+    """A `_TYPE_DECLARATOR_MACRO` match with its macro name, comma and closing
+    parenthesis blanked."""
+    text = list(m[0])
+    for group in (1, 2, 3):
+        text[m.start(group) - m.start() : m.end(group) - m.start()] = " " * len(m[group])
+    return "".join(text)
+
+
 def _blanked(text: str) -> str:
     """`text` as spaces, its newlines kept: `\\s` in a pattern can cross a line, and
     a rewrite must keep every line where it was (`extern "C"` before a blank line
@@ -1917,7 +1941,8 @@ def _blanked(text: str) -> str:
 
 def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = False) -> str:
     """`source` with `_STATEMENT_MACROS` expanded, a namespace's visibility macro
-    and a local macro declaration's `static` blanked, region macro lines as `;`,
+    and a local macro declaration's `static` blanked, a macro around a local's
+    type and declarator blanked to leave both, region macro lines as `;`,
     `extern "C"` blanked before a typedef and a directive's trailing
     whitespace moved before it, each padded to its own width; for
     C++ also a return type's export macro (`_MACRO_RETURN_TYPE`), and for both a
@@ -1937,6 +1962,7 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     expanded = _NAMESPACE_MACRO.sub(
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )
+    expanded = _TYPE_DECLARATOR_MACRO.sub(_type_and_declarator, expanded)
     expanded = _STATIC_MACRO_DECLARATION.sub(
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )

@@ -464,3 +464,41 @@ def test_dollar_hash_in_a_long_quoted_region_is_not_blanked() -> None:
     # reason to blank those lines.
     text = "echo '${'\nx $#a}\nf() {\n}\n"
     assert astgrep._without_zsh_expansions(text) == text  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("name", ["cppspmd_math.hpp", "cppspmd_math.c"])
+def test_macro_around_a_local_type_keeps_the_function(
+    tmp_path: Path, has_ast_grep: bool, name: str
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # basis_universal's tan_est: tree-sitter-cpp read the macro's `const uint8_t`
+    # argument as an error and lost the function.
+    path = tmp_path / name
+    path.write_text(
+        "int a(int x)\n{\n  return x;\n}\n"
+        "int b(int x)\n{\n  CPPSPMD_DECL(const uint8_t, t[4]) =\t{ 1, 2 };\n  return x;\n}\n"
+        "int c(int x)\n{\n  return x;\n}\n"
+    )
+    assert [s.name for s in astgrep.outline((str(path),))[0].flat()] == ["a", "b", "c"]
+
+
+def test_flex_array_macro_lists_its_field_once(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # Linux's `DECLARE_FLEX_ARRAY(struct bpf_insn, insnsi);`: read as
+    # `struct bpf_insn insnsi`, but the file's own text has a comma, which was
+    # taken for a second declarator of the same name.
+    assert _members(
+        tmp_path, "bpf.h", "struct s {\n\tint a;\n\tDECLARE_FLEX_ARRAY(struct x, b);\n};\n"
+    ) == [
+        (2, 6, "a"),
+        (3, 31, "b"),
+    ]
+
+
+def test_macro_around_a_type_in_a_macro_body_is_left_alone() -> None:
+    # abseil's str_format/arg.h: in a `#define`, the call declares nothing, and
+    # read as a declaration it listed `__VA_ARGS__` as a variable.
+    text = "#define D(...) \\\n  X_(int, __VA_ARGS__);  \\\n  X_(char, __VA_ARGS__)\n"
+    assert astgrep._without_statement_macros(text) == text  # pyright: ignore[reportPrivateUsage]

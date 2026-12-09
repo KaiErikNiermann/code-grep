@@ -54,9 +54,15 @@ def _later(member: JsonObject, source: bytes) -> list[JsonObject]:
         return []
     offsets = jsonio.get_obj(jsonio.get_obj(member, "range"), "byteOffset")
     start, end = jsonio.get_int(offsets, "start"), jsonio.get_int(offsets, "end")
+    first, *later = _parts(source[start:end])
+    # The first part holds the first name, unless a rewrite parsed other text:
+    # `DECLARE_FLEX_ARRAY(int, b);` read as `int  b ;` is `int, b);` in the file,
+    # and its comma is no second declarator.
+    if not re.search(rb"\b%s\b" % re.escape(jsonio.get_str(member, "name").encode()), first[1]):
+        return []
     return [
         _at(member, source, start + at + offset, name)
-        for at, part in _parts(source[start:end])[1:]
+        for at, part in later
         if (found := _name(part)) is not None
         for offset, name in [found]
     ]
