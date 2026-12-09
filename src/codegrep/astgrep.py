@@ -252,7 +252,11 @@ _BARE_MACRO_STATEMENT: Final = re.compile(
 # `CD3DX12_BLEND_SUBOBJECT()` and `: m_Desc(...)` on the next line.
 _ATTRIBUTE_MACRO_LINE: Final = re.compile(
     r"^[ \t]*+([A-Z][A-Z0-9_]*\(\))[ \t]*+$"
-    r"(?!\n[ \t]*+(?:[{:=]|->|(?:const|noexcept|override|final|try|requires)\b))",
+    r"(?!\n[ \t]*+(?:[{:=]|->|(?:const|noexcept|override|final|try|requires)\b))"
+    # With arguments, or none, only before an export macro's line: harfbuzz's
+    # `HB_DEPRECATED_FOR (f)` and `HB_DEPRECATED` above `HB_EXTERN gr_font *`.
+    r"|^[ \t]*+([A-Z][A-Z0-9_]*[A-Z0-9](?:[ \t]*\([^()\n]*\))?)[ \t]*+$"
+    r"(?=\n[ \t]*+[A-Z][A-Z0-9_]*[A-Z0-9][ \t]+[A-Za-z_])",
     re.MULTILINE,
 )
 _AFTER_COMMA: Final = re.compile(r",[ \t]*(?://[^\n]*)?\n\s*\Z")
@@ -308,10 +312,11 @@ def _without_directive_trailing_space(text: str) -> str:
 # with a `*` after it is a type (curl's `CURLSH *curl_share_init(void)`) and stays.
 # An export macro that starts the line before a typedef name and `*`
 # (`U_CAPI UDataMemory* f(...)`) left the typedef name a variable too; it is
-# blanked the same way, as `extern` or `const` in its place parse.
+# blanked the same way, as `extern` or `const` in its place parse; numpy puts
+# the name on the next line (`NPY_NO_EXPORT PyObject *\nf(...)`).
 _LEADING_EXPORT_MACRO: Final = re.compile(
     r"^[ \t]*([A-Z][A-Z0-9_]*[A-Z0-9])"
-    r"(?=[ \t]+[A-Za-z_]\w*[ \t]*\*+[ \t]*[A-Za-z_]\w*[ \t]*\()",
+    r"(?=[ \t]+[A-Za-z_]\w*[ \t]*\*+[ \t]*(?:\n[ \t]*)?[A-Za-z_]\w*[ \t]*\()",
     re.MULTILINE,
 )
 # Each word before the macro and the separator after it can match only one way
@@ -1931,6 +1936,14 @@ def _as_semicolon(text: str, m: re.Match[str]) -> str:
     return ";".ljust(len(m[0]))
 
 
+def _blanked_attribute_line(m: re.Match[str]) -> str:
+    """An `_ATTRIBUTE_MACRO_LINE` match with its macro call blanked."""
+    group = 1 if m[1] is not None else 2
+    return (
+        m[0][: m.start(group) - m.start()] + _blanked(m[group]) + m[0][m.end(group) - m.start() :]
+    )
+
+
 def _return_type_only(m: re.Match[str]) -> str:
     start = m.start()
     text = m[0]
@@ -1968,9 +1981,7 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
     expanded = _without_directive_trailing_space(expanded)
     expanded = _CALLING_CONVENTION_MACRO.sub(_without_calling_convention, expanded)
-    expanded = _ATTRIBUTE_MACRO_LINE.sub(
-        lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
-    )
+    expanded = _ATTRIBUTE_MACRO_LINE.sub(_blanked_attribute_line, expanded)
     if cpp:
         expanded = _MACRO_RETURN_TYPE.sub(_return_type_only, expanded)
         expanded = _MACRO_NAME_TEMPLATE_ARGS.sub(

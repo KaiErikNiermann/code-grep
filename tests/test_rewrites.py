@@ -548,3 +548,47 @@ def test_macro_named_specialization_keeps_its_name(tmp_path: Path, has_ast_grep:
         ("NPY_CPU_DISPATCH_CURFX(QSort)", 2, 4, 6),
         ("NPY_CPU_DISPATCH_CURFX(QSort)", 7, 9, 6),
     ]
+
+
+@pytest.mark.parametrize("suffix", [".hpp", ".h"])
+def test_export_macro_with_the_name_on_the_next_line(
+    tmp_path: Path, has_ast_grep: bool, suffix: str
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # numpy's dispatching.h read as C++: the function was lost, or listed as a
+    # variable named after its return type.
+    path = tmp_path / f"dispatching{suffix}"
+    path.write_text(
+        "NPY_NO_EXPORT PyArrayMethodObject *\n"
+        "promote_and_get_ufuncimpl(PyUFuncObject *ufunc,\n"
+        "        PyArrayObject *const ops[],\n"
+        "        npy_bool force_legacy_promotion);\n\n"
+        "NPY_NO_EXPORT int\nPyUFunc_AddLoop(PyUFuncObject *ufunc, int ignore);\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [
+        ("promote_and_get_ufuncimpl", 1, 4),
+        ("PyUFunc_AddLoop", 6, 7),
+    ]
+
+
+def test_attribute_macro_line_before_an_export_macro(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # harfbuzz's hb-graphite2.h and hb-directwrite.h: each deprecated function
+    # was lost, or listed as `HB_EXTERN`.
+    path = tmp_path / "hb-graphite2.hh"
+    path.write_text(
+        "HB_EXTERN gr_face *\nhb_graphite2_face_get_gr_face (hb_face_t *face);\n\n"
+        "HB_DEPRECATED_FOR (hb_graphite2_face_get_gr_face)\n"
+        "HB_EXTERN gr_font *\nhb_graphite2_font_get_gr_font (hb_font_t *font);\n\n"
+        "HB_DEPRECATED\nHB_EXTERN IDWriteFont *\n"
+        "hb_directwrite_font_get_dw_font (hb_font_t *font);\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end) for s in o.symbols] == [
+        ("hb_graphite2_face_get_gr_face", 1, 2),
+        ("hb_graphite2_font_get_gr_font", 5, 6),
+        ("hb_directwrite_font_get_dw_font", 9, 10),
+    ]
