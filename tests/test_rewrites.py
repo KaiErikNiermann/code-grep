@@ -634,3 +634,29 @@ def test_type_argument_statements_keep_the_function(tmp_path: Path, has_ast_grep
         ("TEST_F", 1, 15),
         ("TEST_F", 17, 19),
     ]
+
+
+def test_instance_head_over_several_lines_is_found_at_its_class(
+    tmp_path: Path, has_ast_grep: bool
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # cabal's InstallPlan.hs: the name was placed at `instance`, line 1 column 1,
+    # and a search for it from there failed.
+    path = tmp_path / "InstallPlan.hs"
+    path.write_text(
+        "module M where\n\n"
+        "instance\n"
+        "  (HasUnitId ipkg, HasUnitId srcpkg)\n"
+        "  => HasUnitId\n"
+        "      (GenericPlanPackage ipkg srcpkg)\n"
+        "  where\n"
+        "  installedUnitId = undefined\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    (instance,) = o.symbols
+    assert (instance.name, instance.name_line, instance.name_column) == (
+        "HasUnitId (GenericPlanPackage ipkg srcpkg)",
+        5,
+        6,
+    )

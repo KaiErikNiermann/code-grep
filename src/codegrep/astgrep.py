@@ -610,9 +610,10 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
         matches = _name_matches(file, span, bare)
         first = next(matches, None)
     if first is None:
-        # A name that is itself a string literal (`declare module "@scope/pkg"`).
-        quoted = _quoted_name_at(file, span, name)
-        return quoted or (span.start, _lsp_column(file, span.start - 1, node_col_0))
+        # A name that is itself a string literal (`declare module "@scope/pkg"`), or
+        # one joined from several lines (a Haskell instance head).
+        found = _quoted_name_at(file, span, name) or _spread_name_at(file, span, name)
+        return found or (span.start, _lsp_column(file, span.start - 1, node_col_0))
     for line_1, m in chain([first], matches):
         if line_1 > first[0] + 1:
             break
@@ -633,6 +634,21 @@ def _quoted_name_at(file: str, span: Span, name: str) -> tuple[int, int] | None:
         ),
         None,
     )
+
+
+def _spread_name_at(file: str, span: Span, name: str) -> tuple[int, int] | None:
+    """1-indexed `(line, column)` of `name` written over several lines in `span`:
+    `HasUnitId\\n      (GenericPlanPackage ipkg srcpkg)` for the name
+    `HasUnitId (GenericPlanPackage ipkg srcpkg)`."""
+    words = name.split()
+    if len(words) < 2:
+        return None
+    pattern = re.compile(r"(?<![\w$])" + r"\s+".join(map(re.escape, words)) + r"(?![\w$])")
+    text = "\n".join(cached_lines(file)[span.start - 1 : span.end])
+    if (m := pattern.search(text)) is None:
+        return None
+    before = text[: m.start()]
+    return span.start + before.count("\n"), m.start() - before.rfind("\n")
 
 
 def _name_matches(file: str, span: Span, name: str) -> Iterator[tuple[int, re.Match[str]]]:
