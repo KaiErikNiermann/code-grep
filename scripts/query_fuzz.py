@@ -50,6 +50,9 @@ COMMENT: dict[str, bytes] = (
 Signature = tuple[str, str, int, int, int, int]
 
 
+_SOURCE_SUFFIXES = (".c", ".cpp", ".cc", ".cxx", ".c++")
+
+
 def _trailing_space(raw: bytes, _ext: str) -> bytes:
     """Two spaces after every line with code, except one ending in `\\`, whose
     continuation a space would end."""
@@ -128,6 +131,11 @@ def variant_problems(path: Path, outline: Outline, work: Path) -> list[Problem]:
         copy = work / name / path.name
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(variant.edit(raw, path.suffix))
+        # A `.h` file's language is read from the source beside it, so the copy
+        # gets an empty one of the same kind.
+        for sibling in (path.with_suffix(s) for s in _SOURCE_SUFFIXES if path.suffix == ".h"):
+            if sibling.is_file():
+                copy.with_suffix(sibling.suffix).touch()
         try:
             got = signature(astgrep.outline((str(copy),))[0])
         except Exception as exc:  # noqa: BLE001 -- a crash is the finding
