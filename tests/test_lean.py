@@ -253,6 +253,42 @@ class TestOutline:
             ("z", 6, 6),
         ]
 
+    def test_a_declaration_that_fails_to_parse_spans_its_command(
+        self, has_lean: bool, tmp_path: Path
+    ) -> None:
+        _need_lean(has_lean)
+        # Lean's List/Range.lean: the grammar fails on this theorem, and with
+        # trailing spaces after its type, recovery ended the declaration on line 2.
+        text = (
+            "@[simp, grind =]\ntheorem getElem?_zipIdx :\n"
+            "    \u2200 {l : List \u03b1} {i j}, (zipIdx l i)[j]? = l[j]?.map fun a => (a, i + j)  \n"
+            "  | [], _, _ => rfl\n  | _ :: _, _, 0 => by simp\n"
+            "  | _ :: l, n, m + 1 => by\n    simp only [zipIdx_cons, getElem?_cons_succ]\n"
+            "    exact getElem?_zipIdx.trans <| by rw [Nat.add_right_comm]; rfl\n\n"
+            "theorem t : True := trivial\n"
+        )
+        path = tmp_path / "Range.lean"
+        path.write_text(text)
+        assert [(s.name, s.span.start, s.span.end) for s in _outline(path).flat()] == [
+            ("getElem?_zipIdx", 1, 8),
+            ("t", 10, 10),
+        ]
+
+    def test_words_in_a_string_are_not_a_declaration(self, has_lean: bool, tmp_path: Path) -> None:
+        _need_lean(has_lean)
+        # Lean's Deriving/BEq.lean: recovery read `inductive data` in the option's
+        # description as an inductive type.
+        text = (
+            "register_builtin_option deriving.beq.threshold : Nat := {\n"
+            "  defValue := 10\n"
+            '  descr := "If the inductive data type has this many constructors, use a \\\n'
+            '    different construction." }\n\n'
+            "def f : Nat := 1\n"
+        )
+        path = tmp_path / "BEq.lean"
+        path.write_text(text)
+        assert [s.name for s in _outline(path).flat()] == ["f"]
+
     def test_crlf_before_a_string_gap_keeps_the_next_field(
         self, has_lean: bool, tmp_path: Path
     ) -> None:

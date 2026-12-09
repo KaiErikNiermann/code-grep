@@ -28,7 +28,7 @@ from typing import Final, Literal, NamedTuple
 from tree_sitter import Language, Node, Parser, Range
 
 from codegrep.models import Outline, Span, Symbol, SymbolKind
-from codegrep.plugins.lean.commands import Command, ranges, split
+from codegrep.plugins.lean.commands import Command, ends_in_string, ranges, split
 from codegrep.tsnode import SourceLines, text
 
 LANGUAGE_NAME: Final = "Lean"
@@ -76,7 +76,7 @@ def outline(path: str, language: Language, *, members: bool = True) -> Outline:
     parsed = _without_cr(source)
     for command in split(parsed):
         if (root := _parse(parser, parsed, command)) is not None:
-            reader.command(root, command.head.row + 1 if command.head else None)
+            reader.command(root, command.head.row + 1 if command.head else None, command.start.byte)
     symbols = reader.finish()
     if not members:
         symbols = tuple(map(_top_level, symbols))
@@ -97,6 +97,7 @@ def _parser(language: Language) -> Parser:
     return Parser(language)
 
 
+_COMMENTS: Final = frozenset({"comment", "block_comment"})
 _GAP_CRLF: Final = re.compile(rb"\\\r\n")
 
 
@@ -197,24 +198,44 @@ class _File:
 
     # --- Commands -----------------------------------------------------------
 
-    def command(self, root: Node, head_line: int | None) -> None:
-        """Read one command's tree; its first declaration's span starts at `head_line`,
-        so it takes in the attributes the parse left out."""
-        leaves = _leaves(root)
-        if (first := next(leaves, None)) is not None and _token(first) == "mutual":
-            self._open("mutual", first, None)
+    def command(self, root: Node, head_line: int | None, start: int) -> None:
+        """Read one command's tree, which starts at byte `start`; its first
+        declaration's span starts at `head_line`, so it takes in the attributes the
+        parse left out."""
+        leaf = next(_leaves(root), None)
+        if leaf is not None and _token(leaf) == "mutual":
+            self._open("mutual", leaf, None)
             return
-        found = False
-        for node in root.named_children:
-            emitted = len(self._current())
-            found |= self._node(node)
-            if head_line is not None and len(self._current()) > emitted:
-                self._extend_start(head_line)
-                head_line = None
+        found, first = self._nodes(root, head_line, start)
         if not found and root.has_error:
             self._from_tokens(root)
         if root.named_children:
             self.last_end = root.named_children[-1]
+            if first is not None and root.has_error and (code := _last_code(root)):
+                # Recovery can end the declaration early and leave the rest of the
+                # command in an `ERROR` beside it; the command's code is the
+                # declaration, and comments after it are not.
+                _extend_end(*first, self.src.span(code).end)
+
+    def _nodes(
+        self, root: Node, head_line: int | None, start: int
+    ) -> tuple[bool, tuple[list[Symbol], int] | None]:
+        """Read `root`'s command nodes: whether one was a declaration or a scope, and
+        where the first symbol went."""
+        found = False
+        first: tuple[list[Symbol], int] | None = None
+        for node in root.named_children:
+            if node.type == "declaration" and ends_in_string(self.source[start : node.start_byte]):
+                # Recovery read words of a string as a declaration: `axiom shows`
+                # in an option's `descr`.
+                continue
+            emitted = len(self._current())
+            found |= self._node(node)
+            if first is None and len(self._current()) > emitted:
+                first = (self._current(), emitted)
+                if head_line is not None:
+                    self._extend_start(head_line)
+        return found, first
 
     def _node(self, node: Node) -> bool:
         """Read one command node; whether it was a declaration or a scope."""
@@ -366,6 +387,13 @@ def _name_of(node: Node) -> Node | None:
     return name if name is not None and _is_real(name) else None
 
 
+def _extend_end(symbols: list[Symbol], index: int, line: int) -> None:
+    """End `symbols[index]` at `line`, if that is later."""
+    symbol = symbols[index]
+    if line > symbol.span.end:
+        symbols[index] = replace(symbol, span=Span(symbol.span.start, line))
+
+
 def _field_candidates(structure: Node) -> list[tuple[Node, Node]]:
     """Each `(structure_field, name)` of `structure`, one level into an `ERROR` too."""
     return [
@@ -390,11 +418,15 @@ def _is_real(node: Node) -> bool:
     return not node.is_missing and bool(node.text)
 
 
+def _last_code(root: Node) -> Node | None:
+    """`root`'s last token that is code: not a comment, nor inserted by recovery."""
+    code = [t for t in _leaves(root) if t.type not in _COMMENTS and _is_real(t)]
+    return code[-1] if code else None
+
+
 def _declaration_tokens(root: Node) -> list[Node]:
     """`root`'s tokens from its keyword on: no comments, attributes or modifiers."""
-    tokens = _without_attributes(
-        [t for t in _leaves(root) if t.type not in {"comment", "block_comment"}]
-    )
+    tokens = _without_attributes([t for t in _leaves(root) if t.type not in _COMMENTS])
     while tokens and _token(tokens[0]) in _PREFIX_TOKENS:
         following = _token(tokens[1]) if len(tokens) > 1 else ""
         # `class inductive` is an inductive type; `class Foo` is a class.

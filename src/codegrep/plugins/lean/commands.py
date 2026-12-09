@@ -278,6 +278,11 @@ def comment_depth_after(line: bytes, depth: int) -> int:
     return _scan(line, depth).comment
 
 
+def ends_in_string(text: bytes) -> bool:
+    """Whether `text`, from the start of a command, ends inside a string literal."""
+    return _scan(text).string
+
+
 def _char_literal(text: bytes, i: int) -> int:
     """The index after the char literal (`'"'`, `'\\x80'`) at `i`, or 0 if none starts there.
 
