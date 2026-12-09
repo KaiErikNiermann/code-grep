@@ -24,7 +24,7 @@ import json
 import random
 import sys
 import tempfile
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
@@ -168,15 +168,22 @@ def structure_problems(path: Path, outline: Outline, total: int) -> list[Problem
 def show_problems(path: Path, outline: Outline, total: int, rng: random.Random) -> list[Problem]:
     """`cg show` by symbol path and by line."""
     named = _paths(outline.symbols)
+    # Lean's `def Int.ModEq` and `namespace Int` > `namespace ModEq` share a path;
+    # resolving to either is right.
+    by_path: defaultdict[str, set[str]] = defaultdict(set)
+    for dotted, s in named:
+        by_path[dotted].add(s.name)
     problems: list[Problem] = []
-    for dotted, s in rng.sample(named, min(25, len(named))):
+    for dotted, _ in rng.sample(named, min(25, len(named))):
         try:
             got = show.resolve(show.parse_target(f"{path}@{dotted}")).symbol
         except Exception as exc:  # noqa: BLE001 -- a failure is the finding
             problems.append(Problem(path.suffix, "show-path", f"{path}@{dotted}: {exc!r}"))
             continue
         # A declaration whose body is elsewhere resolves to the body, `Class::name`.
-        if got is None or not (got.name == s.name or got.name.endswith(f"::{s.name}")):
+        if got is None or not any(
+            got.name == n or got.name.endswith(f"::{n}") for n in by_path[dotted]
+        ):
             found = got.name if got else None
             problems.append(Problem(path.suffix, "show-path", f"{path}@{dotted} -> {found}"))
     for line in rng.sample(range(1, total + 1), min(15, total)):
