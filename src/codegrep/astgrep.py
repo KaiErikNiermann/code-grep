@@ -281,7 +281,11 @@ _ATTRIBUTE_MACRO_LINE: Final = re.compile(
     # With arguments, or none, only before an export macro's line: harfbuzz's
     # `HB_DEPRECATED_FOR (f)` and `HB_DEPRECATED` above `HB_EXTERN gr_font *`.
     r"|^[ \t]*+([A-Z][A-Z0-9_]*[A-Z0-9](?:[ \t]*\([^()\n]*\))?)[ \t]*+$"
-    r"(?=\n[ \t]*+[A-Z][A-Z0-9_]*[A-Z0-9][ \t]+[A-Za-z_])",
+    r"(?=\n[ \t]*+[A-Z][A-Z0-9_]*[A-Z0-9][ \t]+[A-Za-z_])"
+    # A bare one before a function's return type and name: nlohmann's
+    # `JSON_HEDLEY_NEVER_INLINE` above `std::size_t reserve_count_slowly(...)`.
+    r"|^[ \t]*+([A-Z][A-Z0-9_]*[A-Z0-9])[ \t]*+$"
+    r"(?=\n[ \t]*+(?:[A-Za-z_][\w:]*(?:<[^<>;\n]*>)?[ \t*&]+)+~?[A-Za-z_]\w*[ \t]*\()",
     re.MULTILINE,
 )
 _AFTER_COMMA: Final = re.compile(r",[ \t]*(?://[^\n]*)?\n\s*\Z")
@@ -1985,7 +1989,7 @@ def _as_semicolon(text: str, m: re.Match[str]) -> str:
 
 def _blanked_attribute_line(m: re.Match[str]) -> str:
     """An `_ATTRIBUTE_MACRO_LINE` match with its macro call blanked."""
-    group = 1 if m[1] is not None else 2
+    group = next(g for g in (1, 2, 3) if m[g] is not None)
     return (
         m[0][: m.start(group) - m.start()] + _blanked(m[group]) + m[0][m.end(group) - m.start() :]
     )

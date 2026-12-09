@@ -660,3 +660,23 @@ def test_instance_head_over_several_lines_is_found_at_its_class(
         5,
         6,
     )
+
+
+def test_bare_attribute_macro_line_before_a_method(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # nlohmann's json_sax.hpp: after `JSON_HEDLEY_NEVER_INLINE` the method's body
+    # was read as fields and a function named `(std::min)`.
+    path = tmp_path / "json_sax.hpp"
+    path.write_text(
+        "class S {\n  private:\n    JSON_HEDLEY_NEVER_INLINE\n"
+        "    std::size_t reserve_count_slowly(std::size_t count) noexcept\n    {\n"
+        "        const std::size_t position = *input_position;\n"
+        "        count = (std::min)(count, reserve_credit);\n        return count;\n    }\n"
+        "    std::size_t credit = 0;\n};\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert [(m.name, m.span.start) for m in o.symbols[0].members] == [
+        ("reserve_count_slowly", 4),
+        ("credit", 10),
+    ]
