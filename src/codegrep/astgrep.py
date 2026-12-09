@@ -329,7 +329,8 @@ _C_FAMILY: Final[dict[str, str]] = {"C": "c", "Cpp": "cpp"}
 # A `.h` file is C to ast-grep, but in C++ headers the C grammar recovers badly:
 # `enum class E : T {...}` becomes an enum named `class` with no body. A header
 # is read as C++ when a source file beside it is C++, or, failing that, when its
-# code (comments and string literals dropped) uses syntax C has none of.
+# code (comments and string literals dropped) uses syntax C has none of, such as
+# a `const T &name` reference parameter in a header-only C++ file.
 _CPP_SOURCE_SUFFIXES: Final = (".cpp", ".cc", ".cxx", ".c++")
 _C_NOT_CODE: Final = re.compile(
     r"/\*.*?\*/|//[^\n]*+|\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\\\n]|\\.)*+'", re.DOTALL
@@ -337,7 +338,9 @@ _C_NOT_CODE: Final = re.compile(
 _CPP_ONLY_SYNTAX: Final = re.compile(
     r"^[^\S\n]*+(?:namespace\b|template[^\S\n]*+<|(?:public|private|protected)[^\S\n]*+:"
     r"|using[^\S\n]++namespace\b|\#[^\S\n]*+include[^\S\n]*+<[a-z_]++>)"
-    r"|\benum[^\S\n]++(?:class|struct)\b|\bclass[^\S\n]++[A-Za-z_]\w*+[^;\n()]*?[:{]|\bstd::",
+    r"|\benum[^\S\n]++(?:class|struct)\b|\bclass[^\S\n]++[A-Za-z_]\w*+[^;\n()]*?[:{]|\bstd::"
+    # a reference parameter, `const String &p_path,` (Godot's headers)
+    r"|\bconst[^\S\n]++[A-Za-z_][\w:]*+(?:[^\S\n]*+<[^;{}()\n]*+>)?[^\S\n]*+&[^\S\n]*+[A-Za-z_]\w*+[^\S\n]*+[,)=]",
     re.MULTILINE,
 )
 

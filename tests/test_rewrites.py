@@ -255,3 +255,19 @@ def test_space_after_endif_keeps_the_declaration_span(tmp_path: Path, has_ast_gr
     ]
     assert spans[0] == spans[1]
     assert spans[0][0] == ("SDL_joystick_lock", 3, 5)
+
+
+def test_header_with_a_reference_parameter_is_cpp(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # Godot's image_saver_dds.h, with no .cpp beside it: read as C, the second
+    # prototype was lost.
+    path = tmp_path / "image_saver_dds.h"
+    path.write_text(
+        '#include "core/io/image.h"\n\n'
+        "Error save_dds(const String &p_path, const Ref<Image> &p_img);\n"
+        "Vector<uint8_t> save_dds_buffer(const Ref<Image> &p_img);\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert o.language == "Cpp"
+    assert [s.name for s in o.symbols] == ["save_dds", "save_dds_buffer"]
