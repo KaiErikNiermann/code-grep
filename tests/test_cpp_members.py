@@ -44,3 +44,19 @@ def test_a_struct_declared_in_a_variable_gets_the_member_fixes(
         pytest.skip("ast-grep not installed")
     text = "int x;\nstruct node {\n  int (*cb)(int);\n  void *make();\n} head, *tail;\n"
     assert _members(tmp_path, text) == [("field", "cb"), ("method", "make")]
+
+
+def test_a_const_function_pointer_is_a_field(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # leveldb's env_windows.cc: `void (*const function)(void*);` was a method
+    # named `(*const function)`.
+    text = (
+        "struct BackgroundWorkItem {\n  void (*const function)(void*);\n"
+        "  void (* const volatile h)(int);\n  void* const arg;\n};\n"
+    )
+    assert _members(tmp_path, text) == [
+        ("field", "function"),
+        ("field", "h"),
+        ("field", "arg"),
+    ]

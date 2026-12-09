@@ -1459,8 +1459,11 @@ def _without_reserved_names(items: list[JsonValue], reserved: frozenset[str]) ->
     ]
 
 
-# `(*cb)`, `(C::* f)`, `(NS_STDCALL C::*f)`: a parenthesised pointer declarator.
-_POINTER_DECLARATOR: Final = re.compile(r"\([^()]*\*\s*([A-Za-z_]\w*)\s*\)")
+# `(*cb)`, `(C::* f)`, `(NS_STDCALL C::*f)`, `(*const cb)`: a parenthesised
+# pointer declarator.
+_POINTER_DECLARATOR: Final = re.compile(
+    r"\([^()]*\*\s*(?:(?:const|volatile|__restrict__|__restrict)\s+)*([A-Za-z_]\w*)\s*\)"
+)
 
 
 def _cpp_members(item: JsonObject, source: bytes) -> JsonObject:
