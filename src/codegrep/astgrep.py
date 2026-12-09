@@ -302,8 +302,12 @@ _LEADING_EXPORT_MACRO: Final = re.compile(
     r"(?=[ \t]+[A-Za-z_]\w*[ \t]*\*+[ \t]*[A-Za-z_]\w*[ \t]*\()",
     re.MULTILINE,
 )
+# Each word before the macro and the separator after it can match only one way
+# (possessive word, atomic separator), and there are at most 8 words: with two
+# alternatives that both matched `a * `, a line of those backtracked
+# exponentially.
 _CALLING_CONVENTION_MACRO: Final = re.compile(
-    r"^[ \t]*(?:[A-Za-z_][\w:]*[ \t]*[*&]*[ \t]+|[A-Za-z_][\w:]*[ \t]*[*&]+[ \t]*)+?"
+    r"^[ \t]*(?:[A-Za-z_][\w:]*+(?>[ \t]*[*&]+[ \t]*|[ \t]+)){1,8}?"
     r"([A-Z][A-Z0-9_]*[A-Z0-9])\b(?=(?:[ \t]+|[ \t]*\n[ \t]*)[A-Za-z_]\w*[ \t]*\()",
     re.MULTILINE,
 )

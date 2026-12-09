@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -326,3 +328,16 @@ def test_c_rewrites_keep_every_byte() -> None:
     assert rewrite is not None
     assert rewrite.text != _CALLING_CONVENTIONS
     assert len(rewrite.text.encode()) == len(_CALLING_CONVENTIONS.encode())
+
+
+def test_calling_convention_rule_is_linear_on_pointer_runs() -> None:
+    # `a * a * ...` matched both prefix alternatives of the first version of the
+    # rule, which backtracked exponentially: 500 of them never finished. Now it
+    # takes milliseconds; the subprocess turns a regression into a failure, not a
+    # hung suite.
+    code = (
+        "from codegrep import astgrep\n"
+        "astgrep._without_statement_macros('a * ' * 500 + 'X\\n', cpp=True)\n"
+        "astgrep._without_statement_macros('a * ' * 500 + 'X\\n')\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)  # noqa: S603  # constant argv
