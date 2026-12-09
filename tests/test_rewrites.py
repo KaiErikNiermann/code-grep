@@ -341,3 +341,18 @@ def test_calling_convention_rule_is_linear_on_pointer_runs() -> None:
         "astgrep._without_statement_macros('a * ' * 500 + 'X\\n')\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True, timeout=30)  # noqa: S603  # constant argv
+
+
+def test_header_with_a_template_declaration_is_cpp(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # Godot's thorvg_svg_in_ot.h, alone: read as C, `GL_State` and `FT_Byte` were
+    # listed as fields in place of `glyph_map` and `document_map`.
+    path = tmp_path / "svg.h"
+    path.write_text(
+        "struct TVG_State {\n\tMutex mutex;\n\tHashMap<uint32_t, GL_State> glyph_map;\n"
+        "\tHashMap<FT_Byte *, Vector<int>> document_map;\n};\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert o.language == "Cpp"
+    assert [s.name for s in o.flat()] == ["TVG_State", "mutex", "glyph_map", "document_map"]

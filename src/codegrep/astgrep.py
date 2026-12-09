@@ -382,7 +382,13 @@ _CPP_ONLY_SYNTAX: Final = re.compile(
     r"|using[^\S\n]++namespace\b|\#[^\S\n]*+include[^\S\n]*+<[a-z_]++>)"
     r"|\benum[^\S\n]++(?:class|struct)\b|\bclass[^\S\n]++[A-Za-z_]\w*+[^;\n()]*?[:{]|\bstd::"
     # a reference parameter, `const String &p_path,` (Godot's headers)
-    r"|\bconst[^\S\n]++[A-Za-z_][\w:]*+(?:[^\S\n]*+<[^;{}()\n]*+>)?[^\S\n]*+&[^\S\n]*+[A-Za-z_]\w*+[^\S\n]*+[,)=]",
+    r"|\bconst[^\S\n]++[A-Za-z_][\w:]*+(?:[^\S\n]*+<[^;{}()\n]*+>)?[^\S\n]*+&[^\S\n]*+[A-Za-z_]\w*+[^\S\n]*+[,)=]"
+    # a declaration of a template type, `HashMap<uint32_t, Vector<T>> glyph_map;`
+    # (one level of nesting; the classes exclude `<>`, so it cannot backtrack).
+    # Not Objective-C's `id<Protocol> name`, and not a parameter (`,`), where
+    # Objective-C's generics turn up.
+    r"|^[^\S\n]*+(?!id<)[A-Za-z_][\w:]*+<[^;{}()\n<>]*+(?:<[^;{}()\n<>]*+>[^;{}()\n<>]*+)?>"
+    r"[^\S\n*&]*+[A-Za-z_]\w*+[^\S\n]*+[;={]",
     re.MULTILINE,
 )
 
