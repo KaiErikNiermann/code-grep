@@ -39,7 +39,8 @@ SKIP_PARTS = frozenset(
 )
 MAX_BYTES = 400_000
 # `( * )` keeps its spaces, since `(*` opens an OCaml comment; `( @ )` is often written so too.
-OCAML_OPERATOR = re.compile(r"\( ?[^()\s]+ ?\)")
+# An indexing operator holds its brackets: `(.%())`, `( .%[] <- )`.
+OCAML_OPERATOR = re.compile(r"\( ?(?:[^()\s]+|\.[^\s()\[\]{}]*+(?:\(\)|\[\]|\{\})(?: ?<-)?) ?\)")
 # A TypeScript computed member key (`[OptionalProps]`) and a Rust `impl Trait for ()`.
 BRACKETED_BY_LANGUAGE = {
     ".ts": re.compile(r"\[[\w.]+\]"),
