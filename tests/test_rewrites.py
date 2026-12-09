@@ -531,3 +531,20 @@ def test_macro_around_a_type_in_a_macro_body_is_left_alone() -> None:
     # read as a declaration it listed `__VA_ARGS__` as a variable.
     text = "#define D(...) \\\n  X_(int, __VA_ARGS__);  \\\n  X_(char, __VA_ARGS__)\n"
     assert astgrep._without_statement_macros(text) == text  # pyright: ignore[reportPrivateUsage]
+
+
+def test_macro_named_specialization_keeps_its_name(tmp_path: Path, has_ast_grep: bool) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    # numpy's highway_qsort_16bit.dispatch.cpp: the specialization was named
+    # by its parameter list, or lost.
+    path = tmp_path / "qsort.cpp"
+    path.write_text(
+        "template <typename T>\nvoid NPY_CPU_DISPATCH_CURFX(QSort)(T *arr, int size)\n{\n}\n\n"
+        "template <>\nvoid NPY_CPU_DISPATCH_CURFX(QSort)<Half>(Half *arr, int size)\n{\n}\n"
+    )
+    (o,) = astgrep.outline((str(path),))
+    assert [(s.name, s.span.start, s.span.end, s.name_column) for s in o.symbols] == [
+        ("NPY_CPU_DISPATCH_CURFX(QSort)", 2, 4, 6),
+        ("NPY_CPU_DISPATCH_CURFX(QSort)", 7, 9, 6),
+    ]

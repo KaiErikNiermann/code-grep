@@ -363,6 +363,13 @@ _LINKAGE_BEFORE_TYPEDEF: Final = re.compile(r'\bextern\s+"C(?:\+\+)?"\s+(?=typed
 # is no expression; tree-sitter-cpp read the call as an error and lost the function
 # (`tan_est`). The name, the comma and the closing parenthesis are blanked, leaving
 # `const uint8_t s_table0[16] = {...};`.
+# A function named by a macro call with template arguments, a specialization of
+# numpy's `void NPY_CPU_DISPATCH_CURFX(QSort)<Half>(Half *arr, ...)`: tree-sitter-cpp
+# reads no declarator there, so the arguments are blanked and the function keeps
+# the macro call as its name, as the primary template does.
+_MACRO_NAME_TEMPLATE_ARGS: Final = re.compile(
+    r"\b[A-Z][A-Z0-9_]*+\([\w, ]*+\)(<[^<>();{}\n]*+>)(?=[ \t]*+\()"
+)
 _TYPE_DECLARATOR_MACRO: Final = re.compile(
     r"^[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]*[ \t]*\()"
     r"(?=[^,()\n]*\b(?:const|volatile|unsigned|signed|struct|union|enum|int|char|short|long"
@@ -1954,7 +1961,8 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     type and declarator blanked to leave both, region macro lines as `;`,
     `extern "C"` blanked before a typedef and a directive's trailing
     whitespace moved before it, each padded to its own width; for
-    C++ also a return type's export macro (`_MACRO_RETURN_TYPE`), and for both a
+    C++ also a return type's export macro (`_MACRO_RETURN_TYPE`) and a macro-named
+    function's template arguments, and for both a
     calling-convention macro before a function's name, an export macro before a
     typedef name and `*`, and an attribute macro alone on its line."""
     expanded = _STATEMENT_MACRO_RE.sub(lambda m: _STATEMENT_MACROS[m[0]].ljust(len(m[0])), source)
@@ -1965,6 +1973,9 @@ def _without_statement_macros(source: str, *, regions: bool = True, cpp: bool = 
     )
     if cpp:
         expanded = _MACRO_RETURN_TYPE.sub(_return_type_only, expanded)
+        expanded = _MACRO_NAME_TEMPLATE_ARGS.sub(
+            lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
+        )
     expanded = _LEADING_EXPORT_MACRO.sub(
         lambda m: m[0][: m.start(1) - m.start()] + _blanked(m[1]), expanded
     )
