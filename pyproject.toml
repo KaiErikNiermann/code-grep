@@ -10,7 +10,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13,<4.0"
 dependencies = [
-    "typer>=0.29.3",
+    "typer>=0.29.5",
     "rich (>=14.0.0)",
     # 0.26.0 frees a Point while it is still read, which segfaults on real files
     # (py-tree-sitter #472, #505; fixed on master, unreleased as of 2026-11-03).
@@ -29,7 +29,7 @@ packages = [{include = "codegrep", from = "src"}]
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.2.0"
-ruff = "^0.17.6"
+ruff = "^0.17.7"
 pyright = "^1.1.414"
 radon = "^6.0.1"
 xenon = "^0.9.3"
@@ -43,7 +43,7 @@ myst-parser = "^5.2.0"
 sphinx-copybutton = "^0.5.2"
 sphinx-design = "^0.8.0"
 docutils = "^0.23.1"
-types-docutils = "^0.23.0.20261122"
+types-docutils = "^0.23.1.20261215"
 
 [tool.ruff]
 src = ["src", "tests", "scripts"]
