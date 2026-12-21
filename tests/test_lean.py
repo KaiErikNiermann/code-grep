@@ -378,3 +378,32 @@ class TestStaging:
         _need_lean(has_lean)
         (main,) = staging.parts(b"public meta def a := 1\n", lean.GRAMMAR.language)
         assert main.text == b" " * 12 + b"def a := 1\n"
+
+
+# Cut down from Mathlib's CategoryTheory/Pi/Basic.lean: `⥤` and `⊕` put the
+# signature in error recovery (TASK-58).
+_UNKNOWN_NOTATION = """def sum : (∀ i, C i) ⥤ (∀ j, D j) ⥤ ∀ s : I ⊕ J, Sum.elim C D s where
+  obj X :=
+    { obj := fun Y s =>
+        match s with
+        | .inl i => X i
+        | .inr j => Y j
+      map := fun {_} {_} f s =>
+        | .inr j => f j }
+        | .inr j => \N{MATHEMATICAL DOUBLE-STRUCK DIGIT ONE} (Y j) }
+"""
+
+
+@pytest.mark.parametrize("ending", [" \n", "\t\n", "\r\n"])
+def test_whitespace_at_line_ends_does_not_change_the_outline(
+    tmp_path: Path, has_lean: bool, ending: str
+) -> None:
+    _need_lean(has_lean)
+    path = tmp_path / "A.lean"
+    path.write_text(_UNKNOWN_NOTATION, encoding="utf-8")
+    plain = _tree(_outline(path).symbols)
+    lines = _UNKNOWN_NOTATION.splitlines()
+    for n in range(len(lines)):
+        edited = "".join(line + (ending if i == n else "\n") for i, line in enumerate(lines))
+        path.write_bytes(edited.encode())
+        assert _tree(_outline(path).symbols) == plain, f"line {n + 1}"

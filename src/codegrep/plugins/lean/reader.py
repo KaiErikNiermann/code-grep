@@ -70,12 +70,11 @@ def _kind_of(keyword: str) -> _Kind | None:
 
 def outline(path: str, language: Language, *, members: bool = True) -> Outline:
     """Outline of one Lean file; `members=False` for a directory's top-level view."""
-    source = Path(path).read_bytes()
+    source = _trimmed(Path(path).read_bytes())
     reader = _File(SourceLines(path, source), source)
     parser = _parser(language)
-    parsed = _without_cr(source)
-    for command in split(parsed):
-        if (root := _parse(parser, parsed, command)) is not None:
+    for command in split(source):
+        if (root := _parse(parser, source, command)) is not None:
             reader.command(root, command.head.row + 1 if command.head else None, command.start.byte)
     symbols = reader.finish()
     if not members:
@@ -98,18 +97,18 @@ def _parser(language: Language) -> Parser:
 
 
 _COMMENTS: Final = frozenset({"comment", "block_comment"})
-_GAP_CRLF: Final = re.compile(rb"\\\r\n")
+# Line-end blanks and `\r`s; the look-behind tries each run once, at its start.
+_LINE_END_BLANKS: Final = re.compile(rb"(?<![ \t\r])[ \t\r]++(?=\n|\Z)")
 
 
-def _without_cr(source: bytes) -> bytes:
-    """`source` with each `\r` before a newline moved past it as a space.
+def _trimmed(source: bytes) -> bytes:
+    """`source` without the whitespace at its line ends, CRLF's `\r` included.
 
-    The scanner tracks indentation, and a `\r` before each newline changed which
-    fields its error recovery found. A space keeps every byte offset; after a
-    string gap's `\\` it goes to the start of the next line, inside the string,
-    since `\\` and a space before the newline is no gap.
+    A signature with notation the grammar does not know is read by error
+    recovery, and one space at a line end changed which `where` definitions and
+    fields it found. Every line and column of code stays where it was.
     """
-    return _GAP_CRLF.sub(b"\\\n ", source).replace(b"\r\n", b" \n")
+    return _LINE_END_BLANKS.sub(b"", source)
 
 
 def _parse(parser: Parser, source: bytes, command: Command) -> Node | None:
