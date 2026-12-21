@@ -258,3 +258,154 @@ rule:
     has: {field: name, pattern: $NAME}
 name: $NAME
 isPublic: true
+---
+# Definitions the defaults (0.51) leave out, which `cg show F@name` then could
+# not find either.
+#
+# Rust: unions, macros, foreign functions and an impl's associated items.
+id: cg-rust-union
+language: Rust
+role: item
+symbolType: struct
+rule:
+  kind: union_item
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isExported: {has: {kind: visibility_modifier}}
+---
+id: cg-rust-macro
+language: Rust
+role: item
+symbolType: function
+rule:
+  kind: macro_definition
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isExported: true
+---
+id: cg-rust-foreign-function
+language: Rust
+role: item
+symbolType: function
+rule:
+  kind: function_signature_item
+  has: {field: name, pattern: $NAME}
+  inside: {kind: declaration_list, inside: {kind: foreign_mod_item}}
+name: $NAME
+isExported: {has: {kind: visibility_modifier}}
+---
+id: cg-rust-associated
+language: Rust
+role: member
+parentRuleIds: [rust-impl]
+symbolType: constant
+rule:
+  any: [{kind: const_item}, {kind: type_item}]
+  has: {field: name, pattern: $NAME}
+  inside: {kind: declaration_list, inside: {kind: impl_item}}
+name: $NAME
+isPublic: {has: {kind: visibility_modifier}}
+---
+id: cg-csharp-event
+language: CSharp
+role: member
+parentRuleIds: [csharp-class, csharp-struct, csharp-interface]
+symbolType: field
+rule:
+  kind: variable_declarator
+  has: {field: name, pattern: $NAME}
+  inside: {kind: variable_declaration, inside: {kind: event_field_declaration}}
+name: $NAME
+isPublic: true
+---
+id: cg-csharp-operator
+language: CSharp
+role: member
+parentRuleIds: [csharp-class, csharp-struct]
+symbolType: method
+rule:
+  kind: operator_declaration
+  has: {field: operator, pattern: $$NAME}
+name: operator $NAME
+isPublic: true
+---
+id: cg-csharp-destructor
+language: CSharp
+role: member
+parentRuleIds: [csharp-class]
+symbolType: method
+rule:
+  kind: destructor_declaration
+  has: {field: name, pattern: $NAME}
+name: ~$NAME
+isPublic: false
+---
+id: cg-kotlin-type-alias
+language: Kotlin
+role: item
+symbolType: typeParameter
+rule:
+  kind: type_alias
+  has: {kind: type_identifier, pattern: $NAME}
+name: $NAME
+isExported: {not: {has: {kind: modifiers, regex: '\b(private|fileprivate)\b'}}}
+---
+id: cg-kotlin-top-property
+language: Kotlin
+role: item
+symbolType: variable
+rule:
+  kind: property_declaration
+  # An item's own contents are not listed, so a property whose value declares
+  # something (`val x = object : T() { fun f() }`) is left to show what it declares.
+  not: {has: {stopBy: end, any: [{kind: function_declaration}, {kind: class_declaration}]}}
+  inside: {kind: source_file}
+  has: {kind: variable_declaration, has: {kind: simple_identifier, pattern: $NAME}}
+name: $NAME
+isExported: {not: {has: {kind: modifiers, regex: '\b(private|fileprivate)\b'}}}
+---
+id: cg-swift-type-alias
+language: Swift
+role: item
+symbolType: typeParameter
+rule:
+  kind: typealias_declaration
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isExported: {not: {has: {kind: modifiers, regex: '\b(private|fileprivate)\b'}}}
+---
+id: cg-swift-top-property
+language: Swift
+role: item
+symbolType: variable
+rule:
+  kind: property_declaration
+  # An item's own contents are not listed, so a property whose value declares
+  # something (`val x = object : T() { fun f() }`) is left to show what it declares.
+  not: {has: {stopBy: end, any: [{kind: function_declaration}, {kind: class_declaration}]}}
+  inside: {kind: source_file}
+  has: {field: name, has: {kind: simple_identifier, pattern: $NAME}}
+name: $NAME
+isExported: {not: {has: {kind: modifiers, regex: '\b(private|fileprivate)\b'}}}
+---
+id: cg-php-constant
+language: Php
+role: item
+symbolType: constant
+rule:
+  kind: const_element
+  has: {kind: name, pattern: $NAME}
+  inside: {kind: const_declaration, inside: {kind: program}}
+name: $NAME
+isExported: true
+---
+id: cg-ruby-singleton-method
+language: Ruby
+role: item
+symbolType: function
+rule:
+  kind: singleton_method
+  has: {field: name, pattern: $NAME}
+  inside: {kind: program}
+name: $NAME
+isExported: true

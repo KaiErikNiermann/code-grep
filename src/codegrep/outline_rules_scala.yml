@@ -119,3 +119,16 @@ rule:
   has: {field: name, pattern: $NAME}
 name: $NAME
 isPublic: true
+---
+id: cg-scala-member-type
+language: Scala
+role: member
+parentRuleIds: [cg-scala-class, cg-scala-object, cg-scala-trait]
+symbolType: typeParameter
+rule:
+  kind: type_definition
+  # Not a refinement's `type A = T` in a parameter's type.
+  inside: {kind: template_body}
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isPublic: true

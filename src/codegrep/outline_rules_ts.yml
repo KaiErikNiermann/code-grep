@@ -1,0 +1,63 @@
+# Outline rules for what only TypeScript and Tsx have, expanded once per grammar
+# like `outline_rules_js.yml`. The defaults (0.51) list no ambient declaration
+# and no abstract class, so a `.d.ts` file outlined to almost nothing.
+id: cg-TS_ID-declared-function
+language: TS_LANGUAGE
+role: item
+symbolType: function
+rule:
+  kind: function_signature
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: program}, {kind: export_statement}, {kind: ambient_declaration}]}
+name: $NAME
+isExported: {inside: {kind: export_statement, stopBy: end}}
+---
+id: cg-TS_ID-declared-variable
+language: TS_LANGUAGE
+role: item
+symbolType: variable
+rule:
+  kind: variable_declarator
+  has: {field: name, kind: identifier, pattern: $NAME}
+  inside:
+    any: [{kind: lexical_declaration}, {kind: variable_declaration}]
+    inside: {kind: ambient_declaration}
+name: $NAME
+isExported: {inside: {kind: export_statement, stopBy: end}}
+---
+id: cg-TS_ID-abstract-class
+language: TS_LANGUAGE
+role: item
+symbolType: class
+rule:
+  kind: abstract_class_declaration
+  has: {field: name, pattern: $NAME}
+name: $NAME
+isExported: {inside: {kind: export_statement, stopBy: end}}
+---
+id: cg-TS_ID-abstract-class-method
+language: TS_LANGUAGE
+role: member
+parentRuleIds: [cg-TS_ID-abstract-class]
+symbolType: method
+rule:
+  any:
+    - kind: method_definition
+    - kind: method_signature
+    - kind: abstract_method_signature
+  has: {field: name, pattern: $NAME}
+  inside: {kind: class_body}
+name: $NAME
+isPublic: true
+---
+id: cg-TS_ID-abstract-class-field
+language: TS_LANGUAGE
+role: member
+parentRuleIds: [cg-TS_ID-abstract-class]
+symbolType: field
+rule:
+  kind: public_field_definition
+  has: {field: name, pattern: $NAME}
+  inside: {kind: class_body}
+name: $NAME
+isPublic: true

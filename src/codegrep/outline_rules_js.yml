@@ -67,3 +67,15 @@ rule:
     inside: {any: [{kind: program}, {kind: export_statement}], stopBy: neighbor}
 name: $NAME
 isExported: {inside: {kind: export_statement, stopBy: end}}
+---
+# The defaults match `function f() {}` but not `function* f() {}`.
+id: cg-JS_ID-generator
+language: JS_LANGUAGE
+role: item
+symbolType: function
+rule:
+  kind: generator_function_declaration
+  has: {field: name, pattern: $NAME}
+  inside: {any: [{kind: program}, {kind: export_statement}]}
+name: $NAME
+isExported: {inside: {kind: export_statement, stopBy: end}}

@@ -183,6 +183,11 @@ _RULE_TEMPLATES: Final = (
         (("ts", "TypeScript"), ("tsx", "Tsx"), ("js", "JavaScript")),
     ),
     _RuleTemplate(
+        Path(__file__).with_name("outline_rules_ts.yml"),
+        "TS",
+        (("ts", "TypeScript"), ("tsx", "Tsx")),
+    ),
+    _RuleTemplate(
         Path(__file__).with_name("outline_rules_c.yml"), "C", (("c", "C"), ("cpp", "Cpp"))
     ),
 )
@@ -587,7 +592,7 @@ def _defines(m: re.Match[str]) -> bool:
     )
 
 
-def _lsp_column(file: str, row_0: int, col_0: int) -> int:
+def lsp_column(file: str, row_0: int, col_0: int) -> int:
     """ast-grep's 0-indexed column as a 1-indexed LSP one, which a BOM is not part of."""
     return col_0 + 1 - (bom_columns(file) if row_0 == 0 else 0)
 
@@ -604,13 +609,13 @@ def _name_position(file: str, span: Span, name: str, node_col_0: int) -> tuple[i
     Falls back to the node's own start when the name is not in the span.
     """
     if not name:
-        return span.start, _lsp_column(file, span.start - 1, node_col_0)
+        return span.start, lsp_column(file, span.start - 1, node_col_0)
     matches = _identifier_matches(file, span, name)
     if (first := next(matches, None)) is None:
         # A name that is itself a string literal (`declare module "@scope/pkg"`), or
         # one joined from several lines (a Haskell instance head).
         found = _quoted_name_at(file, span, name) or _spread_name_at(file, span, name)
-        return found or (span.start, _lsp_column(file, span.start - 1, node_col_0))
+        return found or (span.start, lsp_column(file, span.start - 1, node_col_0))
     for line_1, m in chain([first], matches):
         if line_1 > first[0] + 1:
             break
@@ -688,7 +693,7 @@ def _in_comment(m: re.Match[str]) -> bool:
     )
 
 
-def _span(rng: JsonObject) -> Span:
+def node_span(rng: JsonObject) -> Span:
     """The 1-indexed lines of ast-grep's 0-indexed `range`.
 
     A node that takes in its last newline (a Scala indented body, a shell function
@@ -706,7 +711,7 @@ def _span(rng: JsonObject) -> Span:
 def _parse_symbol(raw: JsonObject, file: str) -> Symbol:
     rng = jsonio.get_obj(raw, "range")
     start = jsonio.get_obj(rng, "start")
-    span = _span(rng)
+    span = node_span(rng)
     name = jsonio.get_str(raw, "name")
     if "\n" in name:
         name = cdecl.one_line(name)
@@ -842,11 +847,62 @@ def _language_items(
     """`items` after the fix-ups one language needs; each helper says what it fixes."""
     if language == "Rust" and not items_mode:
         return _with_module_bodies(path, items)
-    if (js_lang := _JS_FAMILY.get(language)) and (source := _lf_source(path)) is not None:
+    if (js_lang := _JS_FAMILY.get(language)) and (source := lf_source(path)) is not None:
         return _js_family_items(items, source.encode(), js_lang)
     if language == "Haskell":
         return _merged_equations(items)
+    if language == "Go" and (source := lf_source(path)) is not None:
+        return _with_go_names(items, source, exported_only=bool(items_mode))
     return items
+
+
+# ast-grep's outline takes one item from a `type (...)` group or a `var x, y`,
+# and skips whatever else is inside it, so no outline rule can list the rest.
+_GO_TOP: Final = "inside: {kind: source_file}"
+_GO_NAME_RULES: Final = (
+    ("interface", "{kind: type_spec, has: {field: name, pattern: $NAME}, "
+                  "all: [{has: {field: type, kind: interface_type}}], "
+                  f"inside: {{kind: type_declaration, {_GO_TOP}}}}}"),
+    ("struct", "{kind: type_spec, has: {field: name, pattern: $NAME}, "
+               "not: {has: {field: type, kind: interface_type}}, "
+               f"inside: {{kind: type_declaration, {_GO_TOP}}}}}"),
+    ("typeParameter", "{kind: type_alias, has: {field: name, pattern: $NAME}, "
+                      f"inside: {{kind: type_declaration, {_GO_TOP}}}}}"),
+    ("variable", "{kind: identifier, pattern: $NAME, inside: {kind: var_spec, "
+                 f"any: [{{inside: {{kind: var_declaration, {_GO_TOP}}}}}, "
+                 "{inside: {kind: var_spec_list, "
+                 f"inside: {{kind: var_declaration, {_GO_TOP}}}}}}}]}}}}"),
+)  # fmt: skip
+
+
+def _with_go_names(items: list[JsonValue], source: str, *, exported_only: bool) -> list[JsonValue]:
+    """`items` with the top-level Go names ast-grep's outline left out; only the
+    exported ones for a directory's view, which lists no others."""
+    rules = "\n---\n".join(
+        f"id: {symbol_type}\nlanguage: go\nrule: {rule}" for symbol_type, rule in _GO_NAME_RULES
+    )
+    listed = {jsonio.get_str(jsonio.obj(i), "name") for i in items}
+    added = [
+        item
+        for match in scan(rules, source)
+        if jsonio.get_str(item := _go_item(match), "name") not in listed
+        and (not exported_only or jsonio.get_bool(item, "isExported"))
+    ]
+    return sorted([*items, *added], key=lambda i: _byte_range(jsonio.obj(i))[0])
+
+
+def _go_item(match: JsonObject) -> JsonObject:
+    """An outline item for one `_GO_NAME_RULES` match."""
+    single = jsonio.get_obj(jsonio.get_obj(match, "metaVariables"), "single")
+    name = jsonio.get_str(jsonio.get_obj(single, "NAME"), "text")
+    return {
+        "name": name,
+        "symbolType": jsonio.get_str(match, "ruleId"),
+        "range": jsonio.get_obj(match, "range"),
+        "signature": jsonio.get_str(match, "lines").partition("\n")[0].strip(),
+        "isExported": name[:1].isupper(),
+        "members": [],
+    }
 
 
 def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lang: bool) -> Outline:
@@ -947,7 +1003,7 @@ class _Declarations:
             rule = _DECLARATIONS_RULE.format(lang=self._lang)
             self._spans = sorted(
                 (lo, hi, self._source[lo:hi].split(None, 1)[0])
-                for m in _scan(rule, self._source.decode(errors="replace"))
+                for m in scan(rule, self._source.decode(errors="replace"))
                 for lo, hi in [_byte_range(m)]
             )
         n = bisect.bisect_right(self._spans, at, key=lambda d: d[0])
@@ -1216,13 +1272,13 @@ def _baseline_text(source: str, language: str) -> str:
 
 def _rewrite_of(path: str, language: str, *, explicit_lang: bool) -> _Rewrite | None:
     if c_lang := _C_FAMILY.get(language):
-        source = _lf_source(path)
+        source = lf_source(path)
         return (
             None
             if source is None
             else _c_rewrite(path, source, c_lang, explicit_lang=explicit_lang)
         )
-    if found := plugins.rewrite(path, language, _lf_source):
+    if found := plugins.rewrite(path, language, lf_source):
         return _Rewrite(
             found.lang,
             found.text,
@@ -1636,7 +1692,7 @@ def _specifier_spans(
 ) -> list[tuple[int, int]]:
     """Byte ranges of the specifiers with a body declared at the top of `source`, in `within`."""
     ranges = list(within)
-    spans = (_byte_range(m) for m in _scan(_declared_specifiers_rule(lang), source.decode()))
+    spans = (_byte_range(m) for m in scan(_declared_specifiers_rule(lang), source.decode()))
     return [(lo, hi) for lo, hi in spans if any(a <= lo < b for a, b in ranges)]
 
 
@@ -1768,13 +1824,14 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
             f"cannot outline {path}: ast-grep does not recognise its language. "
             "Pass --lang to name it."
         )
-    source = source.replace("\r\n", "\n")  # as `_lf_source` reads it
+    source = source.replace("\r\n", "\n")  # as `lf_source` reads it
     records = _outline_records(_run([*_outline_args(), "--stdin", "--lang", guessed], stdin=source))
     entry = jsonio.obj(records[0]) if records else {}
     language = jsonio.get_str(entry, "language", guessed)
     items = jsonio.get_array(entry, "items")
-    if language == "Rust":
-        items = _with_module_bodies(path, items)
+    # The other fix-ups of `_language_items` read the file, which this one is not.
+    if language in ("Rust", "Go"):
+        items = _language_items(path, language, items, [])
     outline = _outline_from_items(path, language, items)
     return replace(outline, symbols=_nested(path, language, outline.symbols, source))
 
@@ -1787,7 +1844,7 @@ def _nested(
     `text` is what the symbols were read from, when that is not the file itself;
     a rewrite keeps every line and column, so the file's own lines still hold.
     """
-    if not nesting.supported(language) or (source := text or _lf_source(path)) is None:
+    if not nesting.supported(language) or (source := text or lf_source(path)) is None:
         return symbols
 
     def outline_text(blanked: str) -> tuple[Symbol, ...]:
@@ -1850,6 +1907,11 @@ def _only(source: bytes, ranges: Iterable[tuple[int, int]]) -> str | None:
         return None
 
 
+def only_ranges(path: str, ranges: Iterable[tuple[int, int]]) -> str | None:
+    """`path`'s text with every byte outside `ranges` blanked, or None if not UTF-8."""
+    return _only(Path(path).read_bytes(), ranges)
+
+
 def _expand_modules(items: list[JsonValue], source: bytes) -> list[JsonValue]:
     objs = [jsonio.obj(i) for i in items]
     bodies = _module_bodies(objs, source)
@@ -1898,7 +1960,7 @@ def _source(file: str) -> str | None:
         return None
 
 
-def _lf_source(file: str) -> str | None:
+def lf_source(file: str) -> str | None:
     """`file`'s text with CRLF line ends as LF, the text every ast-grep outline is read from.
 
     Dropping a `\r` before a newline keeps every line number and column, and
@@ -1919,7 +1981,7 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
     lang = language.lower()
     if (kind := _OUTLINE_FALLBACK_KIND.get(lang)) is None:
         return ()
-    if (source := _lf_source(file)) is None:
+    if (source := lf_source(file)) is None:
         return ()
     if lang == "bash":
         source = _without_zsh_expansions(source)
@@ -1927,12 +1989,12 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
     # By content, not path: given a path, ast-grep skips a file whose extension
     # is not its language's, such as an extensionless script outlined with --lang.
     symbols: list[Symbol] = []
-    for m in _scan(rule, source):
+    for m in scan(rule, source):
         if (name := _SHELL_FN_NAME.match(jsonio.get_str(m, "text"))) is None:
             continue
         rng = jsonio.get_obj(m, "range")
         start = jsonio.get_obj(rng, "start")
-        span = _span(rng)
+        span = node_span(rng)
         start_line = span.start
         name_line, name_column = _name_position(
             file, span, name[1], jsonio.get_int(start, "column")
@@ -1955,7 +2017,7 @@ def _fallback_symbols(file: str, language: str) -> tuple[Symbol, ...]:
     return tuple(symbols)
 
 
-def _scan(rule: str, stdin: str) -> list[JsonObject]:
+def scan(rule: str, stdin: str) -> list[JsonObject]:
     """The matches of an inline `ast-grep scan` rule over `stdin`."""
     out = _run(
         ["scan", "--inline-rules", rule, "--json=stream", "--color", "never", "--stdin"],
@@ -2155,7 +2217,7 @@ def search(pattern: str, paths: tuple[str, ...], *, lang: str) -> tuple[Hit, ...
         proc = _run_proc(_search_args(pattern, lang, paths))
         stderr = proc.stderr
         hits = [
-            Hit(m.file, m.row + 1, _lsp_column(m.file, m.row, m.column), _first_line(m.text))
+            Hit(m.file, m.row + 1, lsp_column(m.file, m.row, m.column), _first_line(m.text))
             for m in _matches(proc.stdout)
         ]
     if _PATTERN_ERROR_NODE in stderr:
