@@ -35,6 +35,7 @@ from codegrep import (
     order,
     plugins,
     ripgrep,
+    scanned_names,
     svelte,
 )
 from codegrep.cachefile import cache_dir, cached_text
@@ -851,58 +852,38 @@ def _language_items(
         return _js_family_items(items, source.encode(), js_lang)
     if language == "Haskell":
         return _merged_equations(items)
-    if language == "Go" and (source := lf_source(path)) is not None:
-        return _with_go_names(items, source, exported_only=bool(items_mode))
     return items
 
 
-# ast-grep's outline takes one item from a `type (...)` group or a `var x, y`,
-# and skips whatever else is inside it, so no outline rule can list the rest.
-_GO_TOP: Final = "inside: {kind: source_file}"
-_GO_NAME_RULES: Final = (
-    ("interface", "{kind: type_spec, has: {field: name, pattern: $NAME}, "
-                  "all: [{has: {field: type, kind: interface_type}}], "
-                  f"inside: {{kind: type_declaration, {_GO_TOP}}}}}"),
-    ("struct", "{kind: type_spec, has: {field: name, pattern: $NAME}, "
-               "not: {has: {field: type, kind: interface_type}}, "
-               f"inside: {{kind: type_declaration, {_GO_TOP}}}}}"),
-    ("typeParameter", "{kind: type_alias, has: {field: name, pattern: $NAME}, "
-                      f"inside: {{kind: type_declaration, {_GO_TOP}}}}}"),
-    ("variable", "{kind: identifier, pattern: $NAME, inside: {kind: var_spec, "
-                 f"any: [{{inside: {{kind: var_declaration, {_GO_TOP}}}}}, "
-                 "{inside: {kind: var_spec_list, "
-                 f"inside: {{kind: var_declaration, {_GO_TOP}}}}}}}]}}}}"),
-)  # fmt: skip
+def _with_scanned_names(
+    path: str,
+    language: str,
+    items: list[JsonValue],
+    items_mode: list[str],
+    rewritten: _Rewrite | None,
+) -> list[JsonValue]:
+    """`items` with the top-level names only a scan of the file finds (see `scanned_names`).
+
+    Not when a plugin rewrote the file (redscript, read as Swift): its own text is
+    not in the grammar's language.
+    """
+    if rewritten is not None and rewritten.text != rewritten.baseline:
+        return items
+    if not scanned_names.supported(language) or (source := lf_source(path)) is None:
+        return items
+    exported_only = bool(items_mode)
+    return scanned_names.with_names(items, language, source, scan, exported_only=exported_only)
 
 
-def _with_go_names(items: list[JsonValue], source: str, *, exported_only: bool) -> list[JsonValue]:
-    """`items` with the top-level Go names ast-grep's outline left out; only the
-    exported ones for a directory's view, which lists no others."""
-    rules = "\n---\n".join(
-        f"id: {symbol_type}\nlanguage: go\nrule: {rule}" for symbol_type, rule in _GO_NAME_RULES
-    )
-    listed = {jsonio.get_str(jsonio.obj(i), "name") for i in items}
-    added = [
-        item
-        for match in scan(rules, source)
-        if jsonio.get_str(item := _go_item(match), "name") not in listed
-        and (not exported_only or jsonio.get_bool(item, "isExported"))
-    ]
-    return sorted([*items, *added], key=lambda i: _byte_range(jsonio.obj(i))[0])
-
-
-def _go_item(match: JsonObject) -> JsonObject:
-    """An outline item for one `_GO_NAME_RULES` match."""
-    single = jsonio.get_obj(jsonio.get_obj(match, "metaVariables"), "single")
-    name = jsonio.get_str(jsonio.get_obj(single, "NAME"), "text")
-    return {
-        "name": name,
-        "symbolType": jsonio.get_str(match, "ruleId"),
-        "range": jsonio.get_obj(match, "range"),
-        "signature": jsonio.get_str(match, "lines").partition("\n")[0].strip(),
-        "isExported": name[:1].isupper(),
-        "members": [],
-    }
+def _fixed_stdin_items(
+    path: str, language: str, items: list[JsonValue], source: str
+) -> list[JsonValue]:
+    """The fix-ups that need no file, for a source ast-grep read from stdin."""
+    if language == "Rust":
+        return _with_module_bodies(path, items)
+    if scanned_names.supported(language):
+        return scanned_names.with_names(items, language, source, scan, exported_only=False)
+    return items
 
 
 def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lang: bool) -> Outline:
@@ -911,6 +892,8 @@ def _outline_of_record(entry: JsonObject, items_mode: list[str], *, explicit_lan
     items = jsonio.get_array(entry, "items")
     if rewritten := _rewritten_source(path, language, explicit_lang=explicit_lang):
         language, items = _best_parse(rewritten, (language, items), items_mode)
+    # After the re-parse (a CRLF file has one), whose items replace ast-grep's.
+    items = _with_scanned_names(path, language, items, items_mode, rewritten)
     outline = _outline_from_items(
         path, language, _language_items(path, language, items, items_mode)
     )
@@ -1011,6 +994,41 @@ class _Declarations:
         return next(inner, b"let")
 
 
+# A local export list, `export { a, b as c }`; one with `from` re-exports another file.
+_EXPORT_LIST: Final = re.compile(rb"export\s+(?:type\s+)?\{([^{}]*)\}[ \t]*;?\s*")
+_COMMENT: Final = re.compile(rb"//[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def _export_list_names(item: JsonObject, source: bytes) -> set[str]:
+    """The local names an `export { ... }` statement exports; none for any other item."""
+    if jsonio.get_str(item, "astKind") != "export_statement":
+        return set()
+    lo, hi = _byte_range(item)
+    if (found := _EXPORT_LIST.fullmatch(source[lo:hi])) is None:
+        return set()
+    parts = _COMMENT.sub(b"", found[1]).decode(errors="replace").split(",")
+    return {w[1] if w[0] == "type" and len(w) > 1 else w[0] for p in parts if (w := p.split())}
+
+
+def _without_export_lists(items: list[JsonValue], source: bytes) -> list[JsonValue]:
+    """`items` without an `export { ... }` entry (listed as a module `exports`) whose
+    names are all listed themselves, those marked exported instead. One that exports
+    an imported name, or that a directory's view needs, stays."""
+    objs = [jsonio.obj(i) for i in items]
+    listed = {jsonio.get_str(i, "name") for i in objs if jsonio.get_str(i, "name") != "exports"}
+    exported: set[str] = set()
+    dropped: set[int] = set()
+    for n, item in enumerate(objs):
+        if (names := _export_list_names(item, source)) and names <= listed:
+            exported |= names
+            dropped.add(n)
+    return [
+        {**i, "isExported": True} if jsonio.get_str(i, "name") in exported else i
+        for n, i in enumerate(objs)
+        if n not in dropped
+    ]
+
+
 def _js_family_items(items: list[JsonValue], source: bytes, js_lang: str) -> list[JsonValue]:
     """`items` with pattern-named ones split into bindings, and each kind checked.
 
@@ -1018,7 +1036,7 @@ def _js_family_items(items: list[JsonValue], source: bytes, js_lang: str) -> lis
     and `ts-top-level-const-typed` matches a typed `let` too, so a variable's kind
     is read from its own keyword rather than from the rule that matched it.
     """
-    objs = [jsonio.obj(i) for i in items]
+    objs = [jsonio.obj(i) for i in _without_export_lists(items, source)]
     split = _split_patterns(objs, source, js_lang)
     declarations = _Declarations(source, js_lang)
     return [
@@ -1829,9 +1847,7 @@ def _outline_by_content(path: str, lang: str | None) -> Outline:
     entry = jsonio.obj(records[0]) if records else {}
     language = jsonio.get_str(entry, "language", guessed)
     items = jsonio.get_array(entry, "items")
-    # The other fix-ups of `_language_items` read the file, which this one is not.
-    if language in ("Rust", "Go"):
-        items = _language_items(path, language, items, [])
+    items = _fixed_stdin_items(path, language, items, source)
     outline = _outline_from_items(path, language, items)
     return replace(outline, symbols=_nested(path, language, outline.symbols, source))
 

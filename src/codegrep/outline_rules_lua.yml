@@ -39,3 +39,17 @@ rule:
   inside: {kind: variable_declaration, inside: {kind: chunk}}
 name: $NAME
 isExported: false
+---
+# A top-level global, `X = 1`. A directory's view lists a file only when a rule
+# finds an export in it, so this cannot be left to `scanned_names`.
+id: cg-lua-global
+language: Lua
+role: item
+symbolType: variable
+rule:
+  kind: assignment_statement
+  has: {kind: variable_list, has: {field: name, kind: identifier, pattern: $NAME}}
+  not: {has: {kind: expression_list, has: {field: value, kind: function_definition}}}
+  inside: {kind: chunk}
+name: $NAME
+isExported: true
