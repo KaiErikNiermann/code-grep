@@ -10,11 +10,12 @@ re-read unnecessary.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from codegrep import astgrep, cdecl
+from codegrep import astgrep, cdecl, local_defs
 from codegrep.lines import read_lines
 from codegrep.models import Outline, Span, Symbol, SymbolKind
 from codegrep.paths import check_paths
@@ -33,6 +34,11 @@ WHOLE_FILE_LIMIT: Final = 400
 # decorator lines above a `def`.
 _OVERLOAD_RE: Final = re.compile(r"^@(?:[\w.]+\.)?overload\b", re.MULTILINE)
 _EXTERN_RE: Final = re.compile(r"\bextern\b")
+
+# An innermost pair of brackets; removed until none is left, only the top level stays.
+_BRACKETED: Final = re.compile(r"\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}")
+# A function value given without braces: JS `= x => x;`, Rust `= |x| x;`.
+_ASSIGNED_FUNCTION: Final = re.compile(r"=(?!>).*=>|=\s*(?:move\s+)?\|", re.DOTALL)
 
 
 class TargetError(ValueError):
@@ -171,8 +177,18 @@ def _is_bare_declaration(sym: Symbol, src: tuple[str, ...]) -> bool:
     if sym.kind is SymbolKind.VARIABLE:
         return _EXTERN_RE.search(text) is not None and "=" not in text
     if sym.kind in (SymbolKind.FUNCTION, SymbolKind.METHOD, SymbolKind.CLASS, SymbolKind.TYPE):
-        return "{" not in text and text.endswith(";")
+        return "{" not in text and text.endswith(";") and not _has_brace_less_body(sym, text)
     return False
+
+
+def _has_brace_less_body(sym: Symbol, text: str) -> bool:
+    """Whether `text` is an arrow or closure body, or C#'s `int F() => 1;`."""
+    found = 1
+    while found:
+        text, found = _BRACKETED.subn("", text)
+    if sym.file.endswith(".cs") and "=>" in text:
+        return True
+    return _ASSIGNED_FUNCTION.search(text) is not None
 
 
 def _decorators_above(sym: Symbol, src: tuple[str, ...]) -> str:
@@ -242,6 +258,27 @@ def _find_symbol(outline: Outline, name: str, src: tuple[str, ...]) -> Symbol | 
     return _definition(outline, hit, src) if hit is not None else None
 
 
+def _find_local(outline: Outline, name: str, src: tuple[str, ...]) -> Symbol | None:
+    """Resolve `name` among the definitions the outline leaves out (see `local_defs`).
+
+    A bare name that two different scopes declare is ambiguous: locals repeat
+    their names far more than top-level definitions do, so none is guessed.
+    """
+    full = local_defs.with_local_definitions(outline)
+    paths = sorted({path for path, s in _paths(full.symbols) if s.name == name})
+    if len(paths) > 1:
+        raise TargetError(f"symbol {name!r} is ambiguous in {outline.file}: {', '.join(paths)}")
+    return _find_symbol(full, name, src)
+
+
+def _paths(symbols: tuple[Symbol, ...], prefix: str = "") -> Iterator[tuple[str, Symbol]]:
+    """Each symbol with its dotted path from the top level."""
+    for s in symbols:
+        path = f"{prefix}.{s.name}" if prefix else s.name
+        yield path, s
+        yield from _paths(s.members, path)
+
+
 def _not_found(outline: Outline, file: str, name: str) -> TargetError:
     """Why `@name` resolved to nothing: ambiguous, a language with no outline, or absent."""
     if scoped := sorted({s.name for s in outline.flat() if _scoped(s.name, name)}):
@@ -264,7 +301,7 @@ def _span_for_symbol(
             f"cannot resolve @{name}: no parseable structure in {target.file}. "
             "If ast-grep does not know its extension, pass --lang to name the language."
         )
-    sym = _find_symbol(outline, name, src)
+    sym = _find_symbol(outline, name, src) or _find_local(outline, name, src)
     if sym is None:
         raise _not_found(outline, target.file, name)
     if _is_bare_declaration(sym, src):

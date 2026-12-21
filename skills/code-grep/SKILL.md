@@ -226,8 +226,10 @@ Four steps, no whole-file reads, no guessed windows, no re-reads.
 - **A `\|` in a `cg find` pattern** — a literal pipe, not alternation. Produces
   "no matches" from a valid pattern; `cg` hints at it on an empty result.
 - **`cg show F@name` reports "symbol not found"** — it lists the known names; the
-  symbol is likely a local variable, which is not a top-level definition. Use
-  `cg find` instead.
+  symbol is likely a local variable, which is not a definition. Use `cg find`
+  instead. A function or type declared inside a function, block or object literal
+  is found, though `cg outline` does not list it; when two scopes declare the
+  name, ask for `outer.name`.
 - **Never invoke ast-grep as `sg`** — on some Linux systems `sg` is
   shadow-utils' switch-group command, a different program.
 

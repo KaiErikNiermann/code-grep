@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -73,6 +74,24 @@ def outline(path: str, *, members: bool = True) -> Outline:
     file = _File(SourceLines(path, source))
     symbols = tuple(file.items(tree.root_node))
     return outline_of(path, LANGUAGE_NAME, symbols, members=members)
+
+
+def all_definitions(path: str) -> tuple[Symbol, ...]:
+    """Every definition in the file, local `let`s included, each without its place."""
+    source = Path(path).read_bytes()
+    tree = _parser(Path(path).suffix.lower() == ".mli").parse(source)
+    file = _File(SourceLines(path, source))
+    pending = [tree.root_node]
+    found: list[Symbol] = []
+    while pending:
+        node = pending.pop()
+        pending.extend(node.named_children)
+        if (item := _ITEMS.get(node.type)) is not None:
+            parts = [c for c in node.named_children if c.type in item.parts] or [node]
+            for i, part in enumerate(parts):
+                read = item.read(file, part, node if i == 0 else part)
+                found.extend(replace(s, members=()) for s in read)
+    return tuple(found)
 
 
 class _File:
