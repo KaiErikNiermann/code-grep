@@ -441,7 +441,7 @@ def parse_ruff(text: str) -> tuple[Diagnostic, ...]:
 
 # --- gcc / clang / generic `file:line:col: sev: msg` -------------------------
 _GCC: Final = re.compile(
-    rf"^{_FILE}:(?P<line>\d+):(?P<col>\d+):\s*(?P<sev>error|warning|note|fatal error):\s*(?P<msg>.*)$"
+    rf"^{_FILE}:(?P<line>\d+):(?:(?P<col>\d+):)?\s*(?P<sev>error|warning|note|fatal error):\s*(?P<msg>.*)$"
 )
 
 
@@ -473,12 +473,13 @@ def _gcc_located(m: re.Match[str]) -> Diagnostic | None:
     # `parse_lean` reads it.
     if m.group("file").endswith(".lean"):
         return None
+    col = m.group("col")
     return Diagnostic(
         tool="cc",
         severity=_sev(m.group("sev").split()[-1]),
         file=m.group("file"),
         line=int(m.group("line")),
-        column=int(m.group("col")),
+        column=int(col) if col else None,
         code=None,
         message=m.group("msg").strip(),
     )

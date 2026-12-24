@@ -150,3 +150,18 @@ def test_an_unknown_language_is_named_the_same_way_everywhere(
     assert code == 2
     assert "unknown --lang 'nope'; known: " in err
     assert "outline-rules" not in err
+
+
+@pytest.mark.parametrize("severity", ["error", "warning"])
+def test_errors_reads_a_diagnostic_without_a_column(
+    severity: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    log = tmp_path / "log.txt"
+    log.write_text(f"x.c:5: {severity}: boom\n")
+    code, out, _ = _cg(["errors", str(log), "--json"], monkeypatch, capsys)
+    assert '"line": 5' in out
+    assert '"column": null' in out
+    assert code == (1 if severity == "error" else 0)
