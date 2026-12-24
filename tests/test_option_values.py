@@ -78,3 +78,15 @@ def test_directory_outline_says_it_has_no_methods(
     assert "top-level items only" in err
     _, _, err = _cg(["outline", str(tmp_path), "-k", "class"], monkeypatch, capsys)
     assert "hint" not in err
+
+
+@pytest.mark.parametrize("name", ["nope.log", "."])
+def test_errors_refuses_what_is_not_a_log_file(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, _, err = _cg(["errors", str(tmp_path / name)], monkeypatch, capsys)
+    assert code == 2
+    assert "Traceback" not in err

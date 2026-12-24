@@ -325,7 +325,12 @@ def _infer_lang(paths: tuple[str, ...]) -> str | None:
 
 @app.command("errors")
 def errors_cmd(
-    file: Annotated[Path | None, typer.Argument(help="Log file to parse (default: stdin).")] = None,
+    file: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Log file to parse (default: stdin).", exists=True, dir_okay=False, readable=True
+        ),
+    ] = None,
     tool: Annotated[
         str | None,
         typer.Option("--tool", "-t", help=f"Force one parser: {', '.join(sorted(PARSERS))}."),
