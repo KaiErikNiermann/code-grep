@@ -506,6 +506,10 @@ _PARENTHESISED_NAME: Final = re.compile(r"^\(\s*([A-Za-z_]\w*)\s*\)$")
 _SHELL_FN_NAME: Final = re.compile(r"(?:function\s+)?([^\s(){]+)")
 
 
+# clap's refusal of a `--lang` value, in ast-grep 0.51.
+_UNKNOWN_LANG: Final = "for '--lang <LANG>'"
+
+
 class AstGrepUnavailableError(RuntimeError):
     """Raised when the `ast-grep` binary is not on PATH."""
 
@@ -561,6 +565,11 @@ def _run_proc(args: list[str], *, stdin: str | None = None) -> subprocess.Comple
         timeout=TIMEOUT_S,
         check=False,
     )
+    # A language ast-grep does not know: say what `find` says, not the command line.
+    if proc.returncode and _UNKNOWN_LANG in proc.stderr:
+        lang = args[args.index("--lang") + 1]
+        known = ", ".join(sorted(extension_globs()))
+        raise UnsupportedLanguageError(f"unknown --lang {lang!r}; known: {known}")
     # ast-grep exits 1 when a search finds nothing; that is not an error.
     check_exit(proc, f"ast-grep {' '.join(args)}", partial=bool(proc.stdout.strip()))
     # A file ast-grep could not read or parse is an `ERROR:` line on stderr while

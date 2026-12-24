@@ -130,3 +130,23 @@ def test_an_option_json_ignores_is_named(
     assert f"{option} has no effect" in err
     _, _, err = _cg([args[0], *args[1:-1], str(f), "--json"], monkeypatch, capsys)
     assert "no effect" not in err
+
+
+@pytest.mark.parametrize(
+    "args", [["outline"], ["show"], ["ast", "x"], ["find", "x"]], ids=lambda a: a[0]
+)
+def test_an_unknown_language_is_named_the_same_way_everywhere(
+    args: list[str],
+    tmp_path: Path,
+    has_ast_grep: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    f = tmp_path / "a.py"
+    f.write_text("x = 1\n")
+    code, _, err = _cg([*args, str(f), "--lang", "nope"], monkeypatch, capsys)
+    assert code == 2
+    assert "unknown --lang 'nope'; known: " in err
+    assert "outline-rules" not in err
