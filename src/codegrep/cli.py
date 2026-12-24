@@ -145,6 +145,7 @@ def show_cmd(
         typer.Option(
             "--context",
             "-C",
+            min=0,
             help="With FILE:LINE, print only N lines either side of the line; "
             "with FILE@SYMBOL, N lines around the definition.",
         ),
@@ -152,7 +153,10 @@ def show_cmd(
     window: Annotated[
         int,
         typer.Option(
-            "--window", "-w", help="Fallback window when no definition encloses the line."
+            "--window",
+            "-w",
+            min=0,
+            help="Fallback window when no definition encloses the line.",
         ),
     ] = 40,
     numbers: Annotated[
