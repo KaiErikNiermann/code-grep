@@ -9,7 +9,7 @@ in `astgrep.py`, and never leaks past it.
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 
@@ -134,6 +134,14 @@ class Symbol:
         return tuple(out)
 
 
+def _only(symbols: tuple[Symbol, ...], kinds: frozenset[SymbolKind]) -> tuple[Symbol, ...]:
+    return tuple(
+        replace(s, members=members)
+        for s in symbols
+        if (members := _only(s.members, kinds)) or s.kind in kinds
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Outline:
     """Every top-level symbol in one file."""
@@ -144,6 +152,14 @@ class Outline:
 
     def flat(self) -> tuple[Symbol, ...]:
         return tuple(s for top in self.symbols for s in top.walk())
+
+    def only(self, kinds: frozenset[SymbolKind]) -> Outline:
+        """This outline cut down to symbols of `kinds`, at any depth.
+
+        A symbol of another kind stays when it holds one of them, so a method is
+        still listed under its class.
+        """
+        return replace(self, symbols=_only(self.symbols, kinds))
 
     def enclosing(self, line: int) -> Symbol | None:
         """The innermost symbol whose span contains `line`, or None.

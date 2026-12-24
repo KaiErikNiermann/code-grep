@@ -23,7 +23,7 @@ from rich.logging import RichHandler
 from codegrep import astgrep, render, search
 from codegrep.astgrep import AstGrepUnavailableError, UnsupportedLanguageError
 from codegrep.diagnostics import PARSERS, parse_all
-from codegrep.models import Diagnostic, Hit, Severity, SymbolKind
+from codegrep.models import Diagnostic, Hit, Outline, Severity, SymbolKind
 from codegrep.paths import PathNotFoundError
 from codegrep.ripgrep import RipgrepUnavailableError
 from codegrep.search import SearchOptions
@@ -101,6 +101,18 @@ def _refuse_unoutlined(paths: list[str]) -> None:
         )
 
 
+def _explain_no_members(
+    paths: list[str], kinds: list[SymbolKind], outlines: tuple[Outline, ...]
+) -> None:
+    """Say why a directory outline found no method or field: it lists no members."""
+    nested = sorted({SymbolKind.METHOD, SymbolKind.FIELD} & set(kinds))
+    if nested and not any(o.symbols for o in outlines) and any(Path(p).is_dir() for p in paths):
+        err_console.print(
+            f"[yellow]hint:[/yellow] a directory outline lists top-level items only, so "
+            f"--kind {', '.join(nested)} may find nothing there; name the files instead."
+        )
+
+
 @app.command("outline")
 def outline_cmd(
     paths: Annotated[list[str], typer.Argument(help="Files or directories to outline.")],
@@ -109,7 +121,9 @@ def outline_cmd(
     ] = None,
     kind: Annotated[
         list[SymbolKind] | None,
-        typer.Option("--kind", "-k", help="Keep only these symbol kinds (repeatable)."),
+        typer.Option(
+            "--kind", "-k", help="Keep only these symbol kinds, at any depth (repeatable)."
+        ),
     ] = None,
     as_json: JsonOption = False,
 ) -> None:
@@ -122,15 +136,8 @@ def outline_cmd(
     if lang is None and not any(o.symbols for o in outlines):
         _refuse_unoutlined(paths)
     if kind:
-        wanted = set(kind)
-        outlines = tuple(
-            type(o)(
-                file=o.file,
-                language=o.language,
-                symbols=tuple(s for s in o.symbols if s.kind in wanted),
-            )
-            for o in outlines
-        )
+        outlines = tuple(o.only(frozenset(kind)) for o in outlines)
+        _explain_no_members(paths, kind, outlines)
     if as_json:
         render.dump_json(list(outlines), console)
         return

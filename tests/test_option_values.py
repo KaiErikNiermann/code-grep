@@ -35,3 +35,46 @@ def test_show_refuses_a_negative_line_count(
     code, out, _ = _cg(["show", f"{f}:1", flag, "0"], monkeypatch, capsys)
     assert code == 0
     assert "x = 1" in out
+
+
+@pytest.mark.parametrize(
+    ("kind", "listed", "left_out"),
+    [
+        ("method", ["A", "m"], ["x", "f"]),
+        ("field", ["A", "x"], ["m", "f"]),
+        ("class", ["A"], ["x", "m", "f"]),
+        ("function", ["f"], ["A", "x", "m"]),
+    ],
+)
+def test_outline_kind_reaches_members(
+    kind: str,
+    listed: list[str],
+    left_out: list[str],
+    tmp_path: Path,
+    has_ast_grep: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    f = tmp_path / "k.py"
+    f.write_text("class A:\n    x: int = 0\n    def m(self):\n        pass\n\ndef f():\n    pass\n")
+    code, out, _ = _cg(["outline", str(f), "-k", kind, "--json"], monkeypatch, capsys)
+    assert code == 0
+    assert all(f'"name": "{n}"' in out for n in listed)
+    assert not any(f'"name": "{n}"' in out for n in left_out)
+
+
+def test_directory_outline_says_it_has_no_methods(
+    tmp_path: Path,
+    has_ast_grep: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    (tmp_path / "k.py").write_text("class A:\n    def m(self):\n        pass\n")
+    _, _, err = _cg(["outline", str(tmp_path), "-k", "method"], monkeypatch, capsys)
+    assert "top-level items only" in err
+    _, _, err = _cg(["outline", str(tmp_path), "-k", "class"], monkeypatch, capsys)
+    assert "hint" not in err
