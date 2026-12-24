@@ -347,7 +347,7 @@ def _safe_outline(path: Path, lang: str | None) -> Outline | None:
 
 
 def resolve(
-    target: Target, *, context: int = 0, window: int = 40, lang: str | None = None
+    target: Target, *, context: int | None = None, window: int = 40, lang: str | None = None
 ) -> Excerpt:
     """Turn a target into an exact span of source.
 
@@ -355,6 +355,10 @@ def resolve(
     explicit line, then a plain window around that line (for module-level code
     that no definition covers), then the whole file when it is short enough.
     `lang` names the language for a file whose extension ast-grep does not know.
+
+    `context` pads a named definition or a whole file. With an explicit line it
+    asks for that many lines either side of the line instead of the definition,
+    which can be far longer than what was asked for.
     """
     path = Path(target.file)
     if not path.is_file():
@@ -372,8 +376,13 @@ def resolve(
     else:
         span, sym, reason = _span_for_whole_file(target, n)
 
-    lo = max(1, span.start - context)
-    hi = min(n, span.end + context)
+    pad = context or 0
+    if target.symbol is None and target.line is not None and context is not None:
+        span = Span(target.line, target.line)
+        where = f" in {sym.name}" if sym is not None else ""
+        reason = f"+/-{context} lines around line {target.line}{where}"
+    lo = max(1, span.start - pad)
+    hi = min(n, span.end + pad)
     return Excerpt(
         file=str(path),
         span=Span(lo, hi),

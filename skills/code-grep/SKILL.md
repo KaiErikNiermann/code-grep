@@ -54,7 +54,8 @@ actually need.
 cg show src/api/handlers.py@serve         # by name
 cg show src/api/handlers.py@Handler.serve # disambiguate by parent
 cg show src/api/handlers.py:142           # by line -> prints its whole function
-cg show src/api/handlers.py:142 -C 3      # plus 3 lines either side
+cg show src/api/handlers.py:142 -C 3      # only lines 139-145, for a huge function
+cg show src/api/handlers.py@serve -C 3    # the definition plus 3 lines either side
 ```
 
 Given a line, it prints the **enclosing definition, complete** — first line to

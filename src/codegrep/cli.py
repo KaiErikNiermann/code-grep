@@ -141,8 +141,14 @@ def outline_cmd(
 def show_cmd(
     target: Annotated[str, typer.Argument(help="FILE, FILE:LINE, or FILE@SYMBOL.")],
     context: Annotated[
-        int, typer.Option("--context", "-C", help="Extra lines around the node.")
-    ] = 0,
+        int | None,
+        typer.Option(
+            "--context",
+            "-C",
+            help="With FILE:LINE, print only N lines either side of the line; "
+            "with FILE@SYMBOL, N lines around the definition.",
+        ),
+    ] = None,
     window: Annotated[
         int,
         typer.Option(

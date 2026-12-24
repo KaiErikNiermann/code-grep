@@ -101,6 +101,19 @@ class TestResolve:
         assert padded.span.start == tight.span.start - 2
         assert padded.span.end == tight.span.end + 2
 
+    @pytest.mark.parametrize(("context", "span"), [(0, (5, 5)), (2, (3, 7)), (99, (1, 9))])
+    def test_context_with_a_line_is_a_window_around_that_line(
+        self, tmp_path: Path, has_ast_grep: bool, context: int, span: tuple[int, int]
+    ) -> None:
+        if not has_ast_grep:
+            pytest.skip("ast-grep not installed")
+        path = tmp_path / "long.py"
+        path.write_text("def f():\n" + "".join(f"    v{i} = {i}\n" for i in range(8)))
+        exc = resolve(parse_target(f"{path}:5"), context=context)
+        assert (exc.span.start, exc.span.end) == span
+        assert exc.symbol is not None
+        assert exc.symbol.name == "f"
+
     def test_module_level_line_falls_back_to_a_window(
         self, py_file: Path, has_ast_grep: bool
     ) -> None:
