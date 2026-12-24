@@ -23,11 +23,11 @@ from rich.logging import RichHandler
 from codegrep import astgrep, render, search
 from codegrep.astgrep import AstGrepUnavailableError, UnsupportedLanguageError
 from codegrep.diagnostics import PARSERS, parse_all
-from codegrep.models import Diagnostic, Hit, Outline, Severity, SymbolKind
+from codegrep.models import Diagnostic, Hit, Outline, Severity, Span, SymbolKind
 from codegrep.paths import PathNotFoundError
 from codegrep.ripgrep import RipgrepUnavailableError
 from codegrep.search import SearchOptions
-from codegrep.show import TargetError, parse_target, resolve
+from codegrep.show import WHOLE_FILE_LIMIT, TargetError, parse_target, resolve
 
 app = typer.Typer(
     add_completion=False,
@@ -51,6 +51,9 @@ QuietOption = Annotated[
     bool, typer.Option("--quiet", "-q", help="Locations only, no matched text.")
 ]
 log = logging.getLogger("codegrep")
+
+# Lines either side of a diagnostic inside a definition too long to print whole.
+_LONG_DEFINITION_CONTEXT = 20
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -370,18 +373,26 @@ def errors_cmd(
 
 
 def _render_diagnostic_context(diags: tuple[Diagnostic, ...]) -> None:
-    """Print the definition surrounding each located diagnostic.
+    """Print the definition surrounding each located diagnostic, each excerpt once.
 
-    Best-effort: a diagnostic pointing at a generated or since-deleted file is
-    skipped rather than aborting the whole report.
+    A definition too long to dump whole (see `WHOLE_FILE_LIMIT`) is cut to the
+    lines around the diagnostic. Best-effort: a diagnostic pointing at a
+    generated or since-deleted file is skipped rather than aborting the report.
     """
+    shown: set[tuple[str, Span]] = set()
     for d in diags:
         if not (d.file and d.line) or not Path(d.file).is_file():
             continue
         try:
-            render.render_excerpt(resolve(parse_target(f"{d.file}:{d.line}")), console)
+            target = parse_target(f"{d.file}:{d.line}")
+            excerpt = resolve(target)
+            if excerpt.span.length > WHOLE_FILE_LIMIT:
+                excerpt = resolve(target, context=_LONG_DEFINITION_CONTEXT)
         except (TargetError, OSError):
             continue
+        if (key := (excerpt.file, excerpt.span)) not in shown:
+            shown.add(key)
+            render.render_excerpt(excerpt, console)
 
 
 def run() -> None:

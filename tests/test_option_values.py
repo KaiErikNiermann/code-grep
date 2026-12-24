@@ -90,3 +90,25 @@ def test_errors_refuses_what_is_not_a_log_file(
     code, _, err = _cg(["errors", str(tmp_path / name)], monkeypatch, capsys)
     assert code == 2
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(("body", "lines"), [(5, 6), (600, 2 * 41)])
+def test_errors_context_prints_bounded_excerpts_once(
+    body: int,
+    lines: int,
+    tmp_path: Path,
+    has_ast_grep: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Two diagnostics in one short function show it once; in a long one, a window each."""
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    src = tmp_path / "c.py"
+    src.write_text("def big():\n" + "".join(f"    v{i} = {i}\n" for i in range(body)))
+    second = 300 if body > 100 else 4
+    first = 30 if body > 100 else 3
+    log = tmp_path / "log.txt"
+    log.write_text(f"{src}:{first}:5: error: a\n{src}:{second}:5: error: b\n")
+    _, out, _ = _cg(["errors", str(log), "--context"], monkeypatch, capsys)
+    assert sum("| " in line for line in out.splitlines()) == lines
