@@ -120,7 +120,13 @@ def _explain_no_members(
 def outline_cmd(
     paths: Annotated[list[str], typer.Argument(help="Files or directories to outline.")],
     lang: Annotated[
-        str | None, typer.Option("--lang", "-l", help="Force a language instead of inferring it.")
+        str | None,
+        typer.Option(
+            "--lang",
+            "-l",
+            callback=astgrep.canonical_language,
+            help="Force a language instead of inferring it.",
+        ),
     ] = None,
     kind: Annotated[
         list[SymbolKind] | None,
@@ -173,7 +179,13 @@ def show_cmd(
         bool, typer.Option("--numbers/--no-numbers", help="Show line numbers.")
     ] = True,
     lang: Annotated[
-        str | None, typer.Option("--lang", "-l", help="Force a language instead of inferring it.")
+        str | None,
+        typer.Option(
+            "--lang",
+            "-l",
+            callback=astgrep.canonical_language,
+            help="Force a language instead of inferring it.",
+        ),
     ] = None,
     as_json: JsonOption = False,
 ) -> None:
@@ -202,7 +214,14 @@ def find_cmd(
     paths: Annotated[list[str] | None, typer.Argument(help="Paths to search (default: .).")] = None,
     lang: Annotated[
         str | None,
-        typer.Option("--lang", "-l", "--type", "-t", help="Restrict to one language's files."),
+        typer.Option(
+            "--lang",
+            "-l",
+            "--type",
+            "-t",
+            callback=astgrep.canonical_language,
+            help="Restrict to one language's files.",
+        ),
     ] = None,
     glob: Annotated[
         list[str] | None, typer.Option("--glob", "-g", help="Extra ripgrep glob (repeatable).")
@@ -280,7 +299,13 @@ def ast_cmd(
     pattern: Annotated[str, typer.Argument(help="ast-grep pattern, e.g. 'conn.execute($$$)'.")],
     paths: Annotated[list[str] | None, typer.Argument(help="Paths to search (default: .).")] = None,
     lang: Annotated[
-        str | None, typer.Option("--lang", "-l", help="Language (inferred from paths if omitted).")
+        str | None,
+        typer.Option(
+            "--lang",
+            "-l",
+            callback=astgrep.canonical_language,
+            help="Language (inferred from paths if omitted).",
+        ),
     ] = None,
     quiet: QuietOption = False,
     as_json: JsonOption = False,

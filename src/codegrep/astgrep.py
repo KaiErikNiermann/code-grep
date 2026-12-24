@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final, NamedTuple
 
 from codegrep import (
@@ -133,6 +134,37 @@ _AST_GREP_GLOBS: Final = (("cpp", ("*.hlsl", "*.hlsli")),)
 def _ext_lang() -> dict[str, str]:
     """Extension to language: the core table, then the enabled plugins'."""
     return {**_CORE_EXT_LANG, **plugins.extensions()}
+
+
+# The other names ast-grep 0.51 takes for `--lang`; ripgrep and the own readers
+# know only the long ones.
+_LANG_ALIASES: Final = MappingProxyType(
+    {
+        "c++": "cpp",
+        "cc": "cpp",
+        "cs": "csharp",
+        "cxx": "cpp",
+        "ex": "elixir",
+        "golang": "go",
+        "hs": "haskell",
+        "js": "javascript",
+        "jsx": "javascript",
+        "kt": "kotlin",
+        "py": "python",
+        "rb": "ruby",
+        "rs": "rust",
+        "ts": "typescript",
+        "yml": "yaml",
+    }
+)
+
+
+def canonical_language(lang: str | None) -> str | None:
+    """`lang` under the name `cg` uses: ast-grep's short aliases (`py`, `rs`) spelled out.
+
+    A name that is no alias comes back as given, for the command to accept or refuse.
+    """
+    return None if lang is None else _LANG_ALIASES.get(lang, lang)
 
 
 @functools.cache

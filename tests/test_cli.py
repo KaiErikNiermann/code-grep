@@ -132,11 +132,11 @@ class TestFindCmd:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         _need(has_rg, "rg")
-        monkeypatch.setattr(sys, "argv", ["cg", "find", "free_function", str(tree), "-t", "py"])
+        monkeypatch.setattr(sys, "argv", ["cg", "find", "free_function", str(tree), "-t", "pyt"])
         with pytest.raises(SystemExit) as exc:
             run()
         assert exc.value.code == 2
-        assert "unknown --lang 'py'; known: bash, c," in capsys.readouterr().err
+        assert "unknown --lang 'pyt'; known: bash, c," in capsys.readouterr().err
 
 
 class TestRegexFlavourHint:

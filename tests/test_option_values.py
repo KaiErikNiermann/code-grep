@@ -165,3 +165,19 @@ def test_errors_reads_a_diagnostic_without_a_column(
     assert '"line": 5' in out
     assert '"column": null' in out
     assert code == (1 if severity == "error" else 0)
+
+
+@pytest.mark.parametrize("command", [["outline"], ["show"], ["ast", "x = 1"], ["find", "x"]])
+def test_a_language_alias_works_in_every_command(
+    command: list[str],
+    tmp_path: Path,
+    has_ast_grep: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if not has_ast_grep:
+        pytest.skip("ast-grep not installed")
+    f = tmp_path / "a.py"
+    f.write_text("x = 1\n")
+    code, _, err = _cg([*command, str(f), "--lang", "py"], monkeypatch, capsys)
+    assert (code, err) == (0, "")
