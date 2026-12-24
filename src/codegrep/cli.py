@@ -299,9 +299,15 @@ def ast_cmd(
     _emit_hits(hits, quiet=quiet, as_json=as_json)
 
 
+def _warn_ignored(option: str) -> None:
+    err_console.print(f"[yellow]warning:[/yellow] {option} has no effect with --json")
+
+
 def _emit_hits(hits: tuple[Hit, ...], *, quiet: bool, as_json: bool) -> None:
     """Print search hits; exit 1 when there are none, as grep does."""
     if as_json:
+        if quiet:
+            _warn_ignored("--quiet")
         render.dump_json(list(hits), console)
     else:
         render.render_hits(hits, console, show_text=not quiet)
@@ -362,6 +368,8 @@ def errors_cmd(
     if not warnings:
         diags = tuple(d for d in diags if d.severity is not Severity.WARNING)
     if as_json:
+        if context:
+            _warn_ignored("--context")
         render.dump_json(list(diags), console)
     else:
         render.render_diagnostics(diags, console)

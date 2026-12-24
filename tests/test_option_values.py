@@ -112,3 +112,21 @@ def test_errors_context_prints_bounded_excerpts_once(
     log.write_text(f"{src}:{first}:5: error: a\n{src}:{second}:5: error: b\n")
     _, out, _ = _cg(["errors", str(log), "--context"], monkeypatch, capsys)
     assert sum("| " in line for line in out.splitlines()) == lines
+
+
+@pytest.mark.parametrize(
+    ("args", "option"), [(["find", "x", "-q"], "--quiet"), (["errors", "--context"], "--context")]
+)
+def test_an_option_json_ignores_is_named(
+    args: list[str],
+    option: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    f = tmp_path / "a.txt"
+    f.write_text("x\n")
+    _, _, err = _cg([*args, str(f), "--json"], monkeypatch, capsys)
+    assert f"{option} has no effect" in err
+    _, _, err = _cg([args[0], *args[1:-1], str(f), "--json"], monkeypatch, capsys)
+    assert "no effect" not in err
