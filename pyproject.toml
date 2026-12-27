@@ -29,21 +29,21 @@ packages = [{include = "codegrep", from = "src"}]
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.2.0"
-ruff = "^0.17.7"
+ruff = "^0.17.8"
 pyright = "^1.1.414"
 radon = "^6.0.1"
 xenon = "^0.9.3"
 pyrefly = "1.5.3"
-semgrep = "^1.189.0"
+semgrep = "^1.190.0"
 
 [tool.poetry.group.docs.dependencies]
 sphinx = "^9.2.0"
 furo = "^2025.12.19"
-myst-parser = "^5.2.0"
+myst-parser = "^5.2.1"
 sphinx-copybutton = "^0.5.2"
 sphinx-design = "^0.8.0"
-docutils = "^0.23.1"
-types-docutils = "^0.23.1.20261215"
+docutils = "^0.23.2"
+types-docutils = "^0.23.2.20261219"
 
 [tool.ruff]
 src = ["src", "tests", "scripts"]
